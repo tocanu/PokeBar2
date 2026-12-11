@@ -359,7 +359,7 @@ public class TaskbarService
             if (GetDpiForMonitor(hMonitor, 0 /* MDT_EFFECTIVE_DPI */, out uint dpiX, out _) == 0)
                 return dpiX / 96.0;
         }
-        catch { }
+        catch { } // shcore.dll ausente (pré-Win 8.1): cai no DPI padrão
         return 1.0;
     }
 

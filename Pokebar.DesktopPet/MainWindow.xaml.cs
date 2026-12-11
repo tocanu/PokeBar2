@@ -1812,13 +1812,7 @@ public partial class MainWindow : Window
         return false;
     }
 
-    private int GetEnemyCount()
-    {
-        var count = 0;
-        foreach (var enemy in _entityManager.Enemies)
-            count++;
-        return count;
-    }
+    private int GetEnemyCount() => _entityManager.Enemies.Count();
 
     private void UpdateSpawn(double deltaTime)
     {
@@ -2711,7 +2705,7 @@ public partial class MainWindow : Window
 
     private void CleanupDeadEnemies()
     {
-        // Coleta inimigos em estado Dead ou Captured para limpar windows e referências
+        // Só Dead: Captured já fecha a janela em OnCaptureCompleted
         var toRemove = new List<EnemyPet>();
         foreach (var enemy in _entityManager.Enemies)
         {
