@@ -110,6 +110,7 @@ public partial class MainWindow : Window
     private double _carryRollTimer;
     private double _carryCooldown;
     private bool _carryScanPending;
+    private bool _carryWanted;
     private const double CARRY_ROLL_INTERVAL = 10.0;
     private const double CARRY_COOLDOWN = 60.0;
 
@@ -2158,25 +2159,33 @@ public partial class MainWindow : Window
         if (_taskbarCarry.Phase == TaskbarCarryPhase.Idle)
         {
             _carryCooldown = Math.Max(0, _carryCooldown - deltaTime);
-            if (!_config.Mischief.TaskbarCarryEnabled || blocked || _carryScanPending || _carryCooldown > 0
-                || _pokemon.State != EntityState.Idle || _chaseTarget != null
-                || (_idleBehaviorService?.IsInBehavior ?? false)
+            if (!_config.Mischief.TaskbarCarryEnabled || blocked || _carryScanPending || _carryCooldown > 0)
+                return false;
+
+            // Sorteio corre sempre; se ganhar, a travessura espera o pet ficar ocioso
+            if (!_carryWanted)
+            {
+                _carryRollTimer += deltaTime;
+                if (_carryRollTimer < CARRY_ROLL_INTERVAL) return false;
+                _carryRollTimer = 0;
+
+                double chance = _config.Mischief.TaskbarCarryFrequency.ToLowerInvariant() switch
+                {
+                    "rarely" => 0.08,
+                    "sometimes" => 0.25,
+                    "always" => 0.60,
+                    _ => 0.0
+                };
+                if (_random.NextDouble() >= chance) return false;
+                _carryWanted = true;
+                Log.Debug("Taskbar carry: sorteio ganho, esperando o pet ficar ocioso");
+            }
+
+            if (_chaseTarget != null || (_idleBehaviorService?.IsInBehavior ?? false)
                 || (_desktopIconService != null && _desktopIconService.State != DesktopIconService.IconPlayState.Idle))
                 return false;
 
-            _carryRollTimer += deltaTime;
-            if (_carryRollTimer < CARRY_ROLL_INTERVAL) return false;
-            _carryRollTimer = 0;
-
-            double chance = _config.Mischief.TaskbarCarryFrequency.ToLowerInvariant() switch
-            {
-                "rarely" => 0.08,
-                "sometimes" => 0.25,
-                "always" => 0.60,
-                _ => 0.0
-            };
-            if (_random.NextDouble() >= chance) return false;
-
+            _carryWanted = false;
             StartTaskbarCarryAsync(_currentTaskbar);
             return false;
         }
@@ -2236,6 +2245,7 @@ public partial class MainWindow : Window
         try
         {
             var buttons = await _taskbarButtons.GetButtonsAsync(taskbar.Hwnd);
+            Log.Debug("Taskbar carry: {Count} botões encontrados na barra", buttons.Count);
             if (_taskbarCarry == null || _taskbarCarry.Phase != TaskbarCarryPhase.Idle
                 || taskbar != _currentTaskbar || IsMischiefBlocked())
                 return;
