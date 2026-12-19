@@ -30,6 +30,28 @@ public class CombatManagerTests
         Assert.Equal(1, ended);
     }
 
+    [Theory]
+    // player vinha da direita andando p/ esquerda, inimigo da esquerda p/ direita; centros já se cruzaram
+    [InlineData(100, -40, 110, 30, false)]
+    // player vinha da esquerda andando p/ direita; centros já se cruzaram
+    [InlineData(110, 40, 100, -30, true)]
+    // inimigo alcança o player por trás (ambos p/ direita, inimigo mais rápido, vindo da esquerda)
+    [InlineData(100, 20, 105, 60, false)]
+    // ambos parados: decide pela posição
+    [InlineData(100, 0, 200, 0, true)]
+    public void StartCombat_KeepsSidesFromApproach(double px, double pv, double ex, double ev, bool playerOnLeft)
+    {
+        var (mgr, p, e) = Setup();
+        p.X = px; p.VelocityX = pv;
+        e.X = ex; e.VelocityX = ev;
+
+        mgr.StartCombatForTest(p, e);
+
+        Assert.Equal(playerOnLeft, p.X < e.X);
+        Assert.Equal(playerOnLeft, p.FacingRight);
+        Assert.Equal(!playerOnLeft, e.FacingRight);
+    }
+
     [Fact]
     public void Update_NewFightsBlocked_DoesNotStartFight()
     {
