@@ -124,7 +124,7 @@ public partial class PcBoxWindow : Window
 
     /// <summary>
     /// Busca o clip de animação com cache.
-    /// Prefere Idle; fallback para WalkFallback, WalkRight.
+    /// Prefere Walk de frente; fallback para Idle, WalkFallback, WalkRight.
     /// Retorna null se não há sprites disponíveis.
     /// </summary>
     private AnimationClip? GetClipCached(int dex)
@@ -134,8 +134,14 @@ public partial class PcBoxWindow : Window
         AnimationClip? clip = null;
         try
         {
-            var anims = _spriteCache.GetAnimations(dex, "0000", _config);
-            clip = anims.Idle ?? anims.WalkFallback ?? anims.WalkRight;
+            // Linha 0 da folha de Walk = andando de frente (sem girar pelas 8 direções)
+            clip = _spriteCache.Loader.LoadAnimation(dex, "0000", AnimationType.Walk, new[] { 0 },
+                requireSelection: true, frameTime: _config.Animation.WalkFrameTimeSeconds);
+            if (clip == null)
+            {
+                var anims = _spriteCache.GetAnimations(dex, "0000", _config);
+                clip = anims.Idle ?? anims.WalkFallback ?? anims.WalkRight;
+            }
         }
         catch { /* sem sprite */ }
         _clipByDex[dex] = clip;
