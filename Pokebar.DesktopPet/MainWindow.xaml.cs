@@ -768,6 +768,7 @@ public partial class MainWindow : Window
         {
             _desktopIconService.CancelPlay();
             _iconOverlay?.HideOverlay();
+            _desktopIconService.Dispose(); // solta os eventos da instância antiga
             _desktopIconService = new DesktopIconService(_config.DesktopIcons);
             _desktopIconService.SetSfxService(_sfxService);
             WireDesktopIconEvents(_desktopIconService);
@@ -987,6 +988,7 @@ public partial class MainWindow : Window
 
         // P1: Cancel icon play and restore layout on close
         _desktopIconService?.CancelPlay();
+        _desktopIconService?.Dispose(); // devolve ícone carregado (se houver) e solta eventos
         _iconOverlay?.Close();
 
         // FASE 5: Limpar serviços de integração Windows
