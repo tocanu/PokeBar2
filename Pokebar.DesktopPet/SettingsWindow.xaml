@@ -206,6 +206,30 @@
                                                 Visibility="Collapsed"/>
                                     </StackPanel>
                                 </Border>
+
+                                <!-- Travessuras (mischief) -->
+                                <Border BorderBrush="{StaticResource FR_CardBorderBrush}"
+                                        BorderThickness="0,1,0,0" Margin="0,8,0,0" Padding="0,8,0,0">
+                                    <StackPanel>
+                                        <TextBlock x:Name="MischiefTitle" Text="MISCHIEF"
+                                                   Style="{StaticResource FR_Label}" Margin="0,0,0,6"/>
+                                        <CheckBox x:Name="ChkMouseSteal"
+                                                  Style="{StaticResource FR_CheckBox}"
+                                                  Content="Steal the mouse on the taskbar" Margin="0,0,0,6"/>
+                                        <CheckBox x:Name="ChkTaskbarCarry"
+                                                  Style="{StaticResource FR_CheckBox}"
+                                                  Content="Carry taskbar icons (visual only)" Margin="0,0,0,6"/>
+                                        <TextBlock x:Name="MischiefFreqLabel" Text="Frequency:"
+                                                   Style="{StaticResource FR_SmallText}" Margin="0,0,0,2"/>
+                                        <ComboBox x:Name="MischiefFreqCombo"
+                                                  Style="{StaticResource FR_ComboBox}"
+                                                  Margin="0,0,0,8">
+                                            <ComboBoxItem Content="Rarely" Tag="rarely"/>
+                                            <ComboBoxItem Content="Sometimes" Tag="sometimes"/>
+                                            <ComboBoxItem Content="Always" Tag="always"/>
+                                        </ComboBox>
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
                         </ScrollViewer>
                     </TabItem>
