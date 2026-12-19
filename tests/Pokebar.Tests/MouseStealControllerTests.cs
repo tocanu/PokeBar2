@@ -122,4 +122,22 @@ public class MouseStealControllerTests
         c.Cancel();
         Assert.Equal(MouseStealState.Cooldown, c.State);
     }
+
+    [Fact]
+    public void Pull_IsSmooth_AndReachesPet()
+    {
+        var c = Win();
+        var prev = Steal(c)!.Value;
+        Assert.True(Math.Abs(prev.X - 100) < 5, "primeiro quadro não pode dar tranco");
+        double maxStep = 0;
+        for (int f = 0; f < 90; f++) // 1,44 s a 60 fps
+        {
+            var cur = c.Update(0.016, In(cx: Math.Round(prev.X), cy: Math.Round(prev.Y)));
+            if (cur is null) break;
+            maxStep = Math.Max(maxStep, Math.Abs(cur.Value.X - prev.X));
+            prev = cur.Value;
+        }
+        Assert.True(maxStep <= MouseStealController.MaxPullSpeedPx * 0.016 + 0.5, $"passo {maxStep}");
+        Assert.True(Math.Abs(prev.X) < 10, $"terminou em {prev.X}");
+    }
 }

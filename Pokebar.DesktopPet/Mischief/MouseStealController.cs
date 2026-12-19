@@ -23,14 +23,18 @@ public readonly record struct MouseStealInput
 /// </summary>
 public sealed class MouseStealController(MischiefConfig cfg, Func<double> random)
 {
-    private const double PullPerFrame = 0.25;
-    private const double WobbleAmplitudePx = 3;
-    private const double WobbleRadPerSecond = 20;
+    // Puxão suave: acelera em EaseInSeconds até MaxPullSpeedPx/s e desacelera perto do pet.
+    internal const double MaxPullSpeedPx = 220;
+    private const double EaseInSeconds = 0.35;
+    private const double SlowRadiusPx = 40;
+    private const double BobAmplitudePx = 2;
+    private const double BobRadPerSecond = 9;
 
     private double _elapsed;
     private double _cooldownLeft;
     private bool _wasInZone;
     private (double X, double Y)? _lastTarget;
+    private (double X, double Y) _pos;
 
     public MouseStealState State { get; private set; } = MouseStealState.Idle;
 
@@ -53,6 +57,7 @@ public sealed class MouseStealController(MischiefConfig cfg, Func<double> random
                 State = MouseStealState.Stealing;
                 _elapsed = 0;
                 _lastTarget = null;
+                _pos = (input.CursorX, input.CursorY);
                 return Pull(dt, input);
 
             default: // Stealing
@@ -79,8 +84,20 @@ public sealed class MouseStealController(MischiefConfig cfg, Func<double> random
 
     private (double X, double Y) Pull(double dt, MouseStealInput i)
     {
-        double wobble = Math.Sin(_elapsed * WobbleRadPerSecond) * WobbleAmplitudePx;
-        var target = (i.CursorX + (i.PetX - i.CursorX) * PullPerFrame + wobble, i.CursorY + (i.PetY - i.CursorY) * PullPerFrame);
+        // Posição interna em double: SetCursorPos arredonda, e ler o cursor de volta travava o movimento.
+        double dx = i.PetX - _pos.X, dy = i.PetY - _pos.Y;
+        double dist = Math.Sqrt(dx * dx + dy * dy);
+        if (dist > 0.5)
+        {
+            double ease = Math.Min(1, _elapsed / EaseInSeconds);
+            ease = ease * ease * (3 - 2 * ease);
+            double slow = Math.Min(1, dist / SlowRadiusPx);
+            double speed = MaxPullSpeedPx * Math.Max(0.15, ease) * Math.Max(0.2, slow);
+            double step = Math.Min(dist, speed * dt);
+            _pos = (_pos.X + dx / dist * step, _pos.Y + dy / dist * step);
+        }
+        double bob = Math.Sin(_elapsed * BobRadPerSecond) * BobAmplitudePx;
+        var target = (_pos.X, _pos.Y + bob);
         _lastTarget = target;
         return target;
     }
