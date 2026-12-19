@@ -1626,8 +1626,8 @@ public partial class MainWindow : Window
 
                 SetEnemyTaskbar(enemy, target);
                 taskbar = target;
-                minX = taskbar.BoundsPx.Left + halfWidth;
-                maxX = taskbar.BoundsPx.Right - halfWidth;
+                minX = taskbar.TravelLeft  + halfWidth;
+                maxX = taskbar.TravelRight - halfWidth;
             }
 
             // Same fix as UpdateTaskbarTravel: don't proactively adopt the neighbor while
