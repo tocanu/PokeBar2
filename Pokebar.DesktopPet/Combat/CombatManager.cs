@@ -47,7 +47,7 @@ public class CombatManager
     /// <summary>Dispara a cada round com a mensagem do que aconteceu (ex: "Tackle!", "Poison Sting! ☠").</summary>
     public event Action<string>? RoundMessage;
 
-    public void Update(double deltaTime, PlayerPet player, IEnumerable<EnemyPet> enemies)
+    public void Update(double deltaTime, PlayerPet player, IEnumerable<EnemyPet> enemies, bool allowNewFights = true)
     {
         if (_cooldownRemaining > 0)
         {
@@ -58,7 +58,7 @@ public class CombatManager
 
         if (_active == null)
         {
-            if (_cooldownRemaining > 0)
+            if (_cooldownRemaining > 0 || !allowNewFights)
                 return;
 
             var enemy = FindCollision(player, enemies);
@@ -125,6 +125,9 @@ public class CombatManager
 
         return null;
     }
+
+    // Seam de teste: sem sprites o hitbox é vazio e a colisão nunca ocorre.
+    internal void StartCombatForTest(PlayerPet player, EnemyPet enemy) => StartCombat(player, enemy);
 
     private void StartCombat(PlayerPet player, EnemyPet enemy)
     {

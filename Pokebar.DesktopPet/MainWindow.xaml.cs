@@ -1101,10 +1101,9 @@ public partial class MainWindow : Window
         UpdateTaskbarTravel();
         UpdateEnemyMovement();
         if (!_blockSpawns)
-        {
             UpdateSpawn(deltaTime);
-            _combatManager.Update(deltaTime, _pokemon, _entityManager.Enemies);
-        }
+        // Luta ativa precisa terminar mesmo com spawns bloqueados; só novas lutas são barradas
+        _combatManager.Update(deltaTime, _pokemon, _entityManager.Enemies, allowNewFights: !_blockSpawns);
         UpdateCapture(deltaTime);
         CleanupDeadEnemies();
         UpdateAutoHideVisibility();
