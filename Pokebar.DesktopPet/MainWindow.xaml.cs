@@ -87,6 +87,7 @@ public partial class MainWindow : Window
     private ModLoader? _modLoader;
     private LevelService? _levelService;
     private EvolutionService? _evolutionService;
+    private bool _evolutionPromptOpen; // diálogo de evolução agendado/aberto: não reentrar
     private PokedexService? _pokedexService;
     private EnemySpawnWeight[]? _dynamicSpawnPool;
     private bool _forceRareSpawn;
@@ -3061,7 +3062,7 @@ public partial class MainWindow : Window
     /// </summary>
     private void CheckEvolution()
     {
-        if (_evolutionService == null || _saveData.EvolutionCancelled) return;
+        if (_evolutionService == null || _saveData.EvolutionCancelled || _evolutionPromptOpen) return;
 
         var level = _levelService?.Level ?? _saveData.Level;
         var entry = _evolutionService.CheckLevelEvolution(_pokemon.Dex, level)
@@ -3080,12 +3081,32 @@ public partial class MainWindow : Window
         Log.Information("Evolution available! #{FromDex} → #{ToDex} (method={Method}, level={Level}, friendship={Friendship})",
             entry.FromDex, entry.ToDex, entry.Method, level, _pokemon.Friendship);
 
-        // Mostrar diálogo perguntando
+        // O diálogo é modal e bombeia mensagens: abrir aqui (dentro do frame) faria o loop
+        // reentrar no meio do frame. Adia para depois do frame e bloqueia nova checagem
+        // enquanto o diálogo estiver aberto.
+        _evolutionPromptOpen = true;
+        Dispatcher.BeginInvoke(() =>
+        {
+            try { ShowEvolutionPrompt(entry); }
+            finally { _evolutionPromptOpen = false; }
+        }, System.Windows.Threading.DispatcherPriority.Background);
+    }
+
+    private void ShowEvolutionPrompt(EvolutionEntry entry)
+    {
+        // O estado pode ter mudado entre a checagem e o diálogo (ex: troca no PC Box)
+        if (_pokemon.Dex != entry.FromDex || _saveData.EvolutionCancelled)
+            return;
+
         var result = System.Windows.MessageBox.Show(
             Localizer.Get("evolution.confirm", _pokemon.Dex.ToString(), entry.ToDex.ToString()),
             Localizer.Get("evolution.title"),
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
+
+        // Diálogo pode ter ficado aberto bastante tempo: confere de novo antes de evoluir
+        if (_pokemon.Dex != entry.FromDex)
+            return;
 
         if (result == MessageBoxResult.Yes)
         {
