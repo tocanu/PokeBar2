@@ -87,6 +87,7 @@ public partial class MainWindow : Window
     private ModLoader? _modLoader;
     private LevelService? _levelService;
     private EvolutionService? _evolutionService;
+    private bool _evolutionPromptOpen; // diálogo de evolução agendado/aberto: não reentrar
     private PokedexService? _pokedexService;
     private EnemySpawnWeight[]? _dynamicSpawnPool;
     private bool _forceRareSpawn;
@@ -557,6 +558,8 @@ public partial class MainWindow : Window
         Dispatcher.Invoke(() =>
         {
             _isPaused = !_isPaused;
+            if (!_isPaused)
+                _lastTopmostUtc = DateTime.MinValue; // despausou: reafirma topmost no próximo frame
             _trayIcon?.SetPaused(_isPaused);
             _notificationService?.NotifyPauseState(_isPaused);
             Log.Information("Pet {State}", _isPaused ? "paused" : "resumed");
@@ -664,6 +667,7 @@ public partial class MainWindow : Window
     {
         var allAchievements = _achievementService?.AllAchievements.ToList() ?? new List<Achievement>();
         _sfxService?.PlaySelect();
+        FlushStatCounters(); // aba de estatísticas mostra distância e tempo de jogo
         var settings = new SettingsWindow(
             _config, _appSettings, _saveData, _spriteCache, _pokemon.Dex, allAchievements,
             _pokedexService?.Seen, _pokedexService?.Captured,
@@ -764,6 +768,7 @@ public partial class MainWindow : Window
         {
             _desktopIconService.CancelPlay();
             _iconOverlay?.HideOverlay();
+            _desktopIconService.Dispose(); // solta os eventos da instância antiga
             _desktopIconService = new DesktopIconService(_config.DesktopIcons);
             _desktopIconService.SetSfxService(_sfxService);
             WireDesktopIconEvents(_desktopIconService);
@@ -958,6 +963,7 @@ public partial class MainWindow : Window
     private void CheckAchievements()
     {
         if (_achievementService == null) return;
+        FlushStatCounters(); // conquista de playtime lê TotalPlayTimeSeconds
         var newlyUnlocked = _achievementService.CheckAndUnlock(
             _saveData.Stats, _pokemon.Party.Count, _pokemon.Pokeballs);
         if (newlyUnlocked.Count > 0)
@@ -984,6 +990,7 @@ public partial class MainWindow : Window
 
         // P1: Cancel icon play and restore layout on close
         _desktopIconService?.CancelPlay();
+        _desktopIconService?.Dispose(); // devolve ícone carregado (se houver) e solta eventos
         _iconOverlay?.Close();
 
         // FASE 5: Limpar serviços de integração Windows
@@ -1072,31 +1079,20 @@ public partial class MainWindow : Window
         // Clamp para evitar teleporte em spikes de lag
         deltaTime = Math.Min(deltaTime, 0.1);
 
-        // FASE 5: Pausar game loop quando solicitado
+        // FASE 5: Pausar game loop quando solicitado (pausado: nem SetWindowPos)
         if (_isPaused)
-        {
-            // Mesmo pausado, mantém topmost e acumula playtime
-            WindowHelper.EnsureTopmost(_windowHwnd);
             return;
-        }
 
-        // Garante que a janela fique sempre no topo (corrige problema ao clicar na taskbar)
-        WindowHelper.EnsureTopmost(_windowHwnd);
+        // Garante que a janela fique sempre no topo (corrige problema ao clicar na taskbar).
+        // No máximo 1x/s e nunca com o pet invisível: SetWindowPos é chamada entre processos.
+        EnsureTopmostThrottled();
 
         _entityManager.Update(deltaTime);
 
         // P2: Rastrear distância percorrida pelo pet
         var distanceMoved = Math.Abs(_pokemon.VelocityX * deltaTime);
         if (distanceMoved > 0.01)
-        {
-            _saveData = _saveData with
-            {
-                Stats = _saveData.Stats with
-                {
-                    TotalDistanceWalked = _saveData.Stats.TotalDistanceWalked + distanceMoved
-                }
-            };
-        }
+            _pendingDistanceWalked += distanceMoved;
 
         UpdateFullscreenMonitors();
         HandleFullscreenEviction(); // migrar pet/inimigos para monitor livre se o atual virou fullscreen
@@ -1206,6 +1202,7 @@ public partial class MainWindow : Window
     {
         _taskbars.Clear();
         _taskbars.AddRange(TaskbarService.GetAllTaskbars());
+        _taskbarHiddenCache.Clear(); // instâncias antigas de TaskbarInfo não valem mais
         _currentTaskbar = null;
 
         foreach (var taskbar in _taskbars)
@@ -1242,6 +1239,9 @@ public partial class MainWindow : Window
         if (_currentTaskbar == null || _taskbars.Count == 0)
             return;
         if (_pokemon.State == EntityState.Fighting)
+            return;
+        // Segurado pelo mouse: não prender na borda nem trocar de monitor (o mouse manda).
+        if (_isDragging)
             return;
 
         var halfWidth = GetHalfWidthPx(_pokemon, _currentTaskbar);
@@ -1433,6 +1433,36 @@ public partial class MainWindow : Window
         return null;
     }
 
+    /// <summary>
+    /// Taskbar onde o pet deve pousar ao ser solto em <paramref name="x"/>:
+    /// a que contém X ou, se X cair fora de todas, a mais próxima.
+    /// </summary>
+    internal static TaskbarService.TaskbarInfo? FindLandingTaskbar(
+        IReadOnlyList<TaskbarService.TaskbarInfo> taskbars, double x)
+    {
+        TaskbarService.TaskbarInfo? best = null;
+        var bestDist = double.MaxValue;
+        foreach (var tb in taskbars)
+        {
+            var dist = x < tb.TravelLeft ? tb.TravelLeft - x
+                     : x > tb.TravelRight ? x - tb.TravelRight
+                     : 0;
+            if (dist < bestDist)
+            {
+                bestDist = dist;
+                best = tb;
+            }
+        }
+        return best;
+    }
+
+    /// <summary>True se já passou <paramref name="intervalMs"/> desde <paramref name="last"/> (ou se o relógio voltou).</summary>
+    internal static bool IsDue(DateTime now, DateTime last, double intervalMs)
+    {
+        var elapsed = (now - last).TotalMilliseconds;
+        return elapsed >= intervalMs || elapsed < 0;
+    }
+
     private TaskbarService.TaskbarInfo? GetNeighbor(TaskbarService.TaskbarInfo current, bool toRight)
     {
         var index = _taskbars.IndexOf(current);
@@ -1511,6 +1541,35 @@ public partial class MainWindow : Window
         entity.FacingRight = true;
     }
 
+    private const double TOPMOST_INTERVAL_MS = 1000;
+    private const double TASKBAR_HIDDEN_CACHE_MS = 250;
+    private DateTime _lastTopmostUtc = DateTime.MinValue;
+    private readonly Dictionary<TaskbarService.TaskbarInfo, (DateTime AtUtc, bool Hidden)> _taskbarHiddenCache = new();
+
+    private void EnsureTopmostThrottled()
+    {
+        if (_isPaused || Opacity <= 0)
+            return;
+        var now = DateTime.UtcNow;
+        if (!IsDue(now, _lastTopmostUtc, TOPMOST_INTERVAL_MS))
+            return;
+        _lastTopmostUtc = now;
+        WindowHelper.EnsureTopmost(_windowHwnd);
+    }
+
+    /// <summary>IsTaskbarHidden (2 chamadas Win32) cacheado por taskbar a cada 250 ms.</summary>
+    private bool IsTaskbarHiddenCached(TaskbarService.TaskbarInfo taskbar)
+    {
+        var now = DateTime.UtcNow;
+        if (_taskbarHiddenCache.TryGetValue(taskbar, out var cached) &&
+            !IsDue(now, cached.AtUtc, TASKBAR_HIDDEN_CACHE_MS))
+            return cached.Hidden;
+
+        var hidden = TaskbarService.IsTaskbarHidden(taskbar);
+        _taskbarHiddenCache[taskbar] = (now, hidden);
+        return hidden;
+    }
+
     private void UpdateAutoHideVisibility()
     {
         if (_currentTaskbar == null)
@@ -1518,16 +1577,18 @@ public partial class MainWindow : Window
 
         // Esconder quando: taskbar auto-hidden OU monitor bloqueado por fullscreen
         // (fullscreen: só chega aqui se HandleFullscreenEviction não encontrou monitor livre)
-        var autoHide  = TaskbarService.IsTaskbarHidden(_currentTaskbar);
+        var autoHide  = IsTaskbarHiddenCached(_currentTaskbar);
         var fsBlocked = IsMonitorBlocked(_currentTaskbar);
         var hide = autoHide || fsBlocked;
+        if (!hide && Opacity <= 0)
+            _lastTopmostUtc = DateTime.MinValue; // voltou a aparecer: reafirma topmost já no próximo frame
         Opacity = hide ? 0 : 1;
 
         foreach (var pair in _enemyWindows)
         {
             var taskbar = GetEnemyTaskbar(pair.Key);
             var enemyHide = taskbar != null &&
-                (TaskbarService.IsTaskbarHidden(taskbar) || IsMonitorBlocked(taskbar));
+                (IsTaskbarHiddenCached(taskbar) || IsMonitorBlocked(taskbar));
             pair.Value.SetHidden(enemyHide);
         }
         _captureManager.SetHidden(hide);
@@ -1628,8 +1689,8 @@ public partial class MainWindow : Window
 
                 SetEnemyTaskbar(enemy, target);
                 taskbar = target;
-                minX = taskbar.BoundsPx.Left + halfWidth;
-                maxX = taskbar.BoundsPx.Right - halfWidth;
+                minX = taskbar.TravelLeft  + halfWidth;
+                maxX = taskbar.TravelRight - halfWidth;
             }
 
             // Same fix as UpdateTaskbarTravel: don't proactively adopt the neighbor while
@@ -1900,7 +1961,7 @@ public partial class MainWindow : Window
     private void RegisterEnemy(EnemyPet enemy, TaskbarService.TaskbarInfo taskbar)
     {
         var window = new PetWindow();
-        window.SetHidden(TaskbarService.IsTaskbarHidden(taskbar));
+        window.SetHidden(IsTaskbarHiddenCached(taskbar));
         window.EnemyClicked += () => OnEnemyClicked(enemy);
         window.Show();
 
@@ -2241,8 +2302,23 @@ public partial class MainWindow : Window
 
         if (wasDrag)
         {
-            // Start gravity: pet falls to ground at current X position
-            _gravityTargetY = _dragStartPokemonY; // ground Y
+            // Start gravity: pet falls to the ground of the monitor under the current X
+            // (or the nearest one), not the monitor where the drag started.
+            var landing = FindLandingTaskbar(_taskbars, _pokemon.X);
+            if (landing != null)
+            {
+                if (landing != _currentTaskbar)
+                    Log.Debug("Pet dropped on taskbar {Index}", landing.MonitorIndex);
+                _currentTaskbar = landing; // sem SetCurrentTaskbar: não teleporta Y, a gravidade cuida
+                var halfW = GetHalfWidthPx(_pokemon, landing);
+                _pokemon.X = Math.Clamp(_pokemon.X, landing.TravelLeft + halfW,
+                    Math.Max(landing.TravelLeft + halfW, landing.TravelRight - halfW));
+                _gravityTargetY = landing.GroundYPx - TASKBAR_MARGIN;
+            }
+            else
+            {
+                _gravityTargetY = _dragStartPokemonY;
+            }
             _gravityVelocityY = 0;
             _gravityActive = true;
             _clickIdleTimer = CLICK_IDLE_DURATION;
@@ -2940,16 +3016,31 @@ public partial class MainWindow : Window
             _pokemon.Pokeballs, POKEBALL_REFILL_CAP);
     }
 
-    private void UpdateAutoSave(double deltaTime)
+    // Contadores por frame: acumulam em double simples e só vão para _saveData.Stats
+    // em FlushStatCounters (save e leitura para exibir), sem alocar record por frame.
+    private double _pendingDistanceWalked;
+    private double _pendingPlayTimeSeconds;
+
+    private void FlushStatCounters()
     {
-        // Acumular playtime
+        if (_pendingDistanceWalked == 0 && _pendingPlayTimeSeconds == 0)
+            return;
         _saveData = _saveData with
         {
             Stats = _saveData.Stats with
             {
-                TotalPlayTimeSeconds = _saveData.Stats.TotalPlayTimeSeconds + deltaTime
+                TotalDistanceWalked = _saveData.Stats.TotalDistanceWalked + _pendingDistanceWalked,
+                TotalPlayTimeSeconds = _saveData.Stats.TotalPlayTimeSeconds + _pendingPlayTimeSeconds
             }
         };
+        _pendingDistanceWalked = 0;
+        _pendingPlayTimeSeconds = 0;
+    }
+
+    private void UpdateAutoSave(double deltaTime)
+    {
+        // Acumular playtime
+        _pendingPlayTimeSeconds += deltaTime;
 
         _autoSaveTimer += deltaTime;
         if (_autoSaveTimer >= AUTO_SAVE_INTERVAL)
@@ -2961,6 +3052,7 @@ public partial class MainWindow : Window
 
     private void PerformSave(string reason)
     {
+        FlushStatCounters();
         // Sincronizar estado do player → saveData, preservando campos FASE 6 e 7
         var baseSave = _pokemon.ToSaveData(_saveData.Stats);
         _saveData = baseSave with
@@ -3015,7 +3107,7 @@ public partial class MainWindow : Window
     /// </summary>
     private void CheckEvolution()
     {
-        if (_evolutionService == null || _saveData.EvolutionCancelled) return;
+        if (_evolutionService == null || _saveData.EvolutionCancelled || _evolutionPromptOpen) return;
 
         var level = _levelService?.Level ?? _saveData.Level;
         var entry = _evolutionService.CheckLevelEvolution(_pokemon.Dex, level)
@@ -3034,12 +3126,32 @@ public partial class MainWindow : Window
         Log.Information("Evolution available! #{FromDex} → #{ToDex} (method={Method}, level={Level}, friendship={Friendship})",
             entry.FromDex, entry.ToDex, entry.Method, level, _pokemon.Friendship);
 
-        // Mostrar diálogo perguntando
+        // O diálogo é modal e bombeia mensagens: abrir aqui (dentro do frame) faria o loop
+        // reentrar no meio do frame. Adia para depois do frame e bloqueia nova checagem
+        // enquanto o diálogo estiver aberto.
+        _evolutionPromptOpen = true;
+        Dispatcher.BeginInvoke(() =>
+        {
+            try { ShowEvolutionPrompt(entry); }
+            finally { _evolutionPromptOpen = false; }
+        }, System.Windows.Threading.DispatcherPriority.Background);
+    }
+
+    private void ShowEvolutionPrompt(EvolutionEntry entry)
+    {
+        // O estado pode ter mudado entre a checagem e o diálogo (ex: troca no PC Box)
+        if (_pokemon.Dex != entry.FromDex || _saveData.EvolutionCancelled)
+            return;
+
         var result = System.Windows.MessageBox.Show(
             Localizer.Get("evolution.confirm", _pokemon.Dex.ToString(), entry.ToDex.ToString()),
             Localizer.Get("evolution.title"),
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
+
+        // Diálogo pode ter ficado aberto bastante tempo: confere de novo antes de evoluir
+        if (_pokemon.Dex != entry.FromDex)
+            return;
 
         if (result == MessageBoxResult.Yes)
         {
