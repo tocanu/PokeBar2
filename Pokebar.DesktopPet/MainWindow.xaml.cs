@@ -1103,7 +1103,7 @@ public partial class MainWindow : Window
         if (!_blockSpawns)
             UpdateSpawn(deltaTime);
         // Luta ativa precisa terminar mesmo com spawns bloqueados; só novas lutas são barradas
-        _combatManager.Update(deltaTime, _pokemon, _entityManager.Enemies, allowNewFights: !_blockSpawns);
+        _combatManager.Update(deltaTime, _pokemon, _entityManager.Enemies, allowNewFights: !_blockSpawns && !_isDragging && !_gravityActive);
         UpdateCapture(deltaTime);
         CleanupDeadEnemies();
         UpdateAutoHideVisibility();
@@ -2180,6 +2180,9 @@ public partial class MainWindow : Window
     private void OnPokemonMouseDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ChangedButton != MouseButton.Left) return;
+
+        // Em batalha o pet não pode ser pego nem arrastado
+        if (_combatManager.IsActive) { e.Handled = true; return; }
 
         // Cancel gravity if picking up mid-fall
         _gravityActive = false;
