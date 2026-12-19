@@ -558,6 +558,8 @@ public partial class MainWindow : Window
         Dispatcher.Invoke(() =>
         {
             _isPaused = !_isPaused;
+            if (!_isPaused)
+                _lastTopmostUtc = DateTime.MinValue; // despausou: reafirma topmost no próximo frame
             _trayIcon?.SetPaused(_isPaused);
             _notificationService?.NotifyPauseState(_isPaused);
             Log.Information("Pet {State}", _isPaused ? "paused" : "resumed");
@@ -1071,16 +1073,13 @@ public partial class MainWindow : Window
         // Clamp para evitar teleporte em spikes de lag
         deltaTime = Math.Min(deltaTime, 0.1);
 
-        // FASE 5: Pausar game loop quando solicitado
+        // FASE 5: Pausar game loop quando solicitado (pausado: nem SetWindowPos)
         if (_isPaused)
-        {
-            // Mesmo pausado, mantém topmost e acumula playtime
-            WindowHelper.EnsureTopmost(_windowHwnd);
             return;
-        }
 
-        // Garante que a janela fique sempre no topo (corrige problema ao clicar na taskbar)
-        WindowHelper.EnsureTopmost(_windowHwnd);
+        // Garante que a janela fique sempre no topo (corrige problema ao clicar na taskbar).
+        // No máximo 1x/s e nunca com o pet invisível: SetWindowPos é chamada entre processos.
+        EnsureTopmostThrottled();
 
         _entityManager.Update(deltaTime);
 
@@ -1205,6 +1204,7 @@ public partial class MainWindow : Window
     {
         _taskbars.Clear();
         _taskbars.AddRange(TaskbarService.GetAllTaskbars());
+        _taskbarHiddenCache.Clear(); // instâncias antigas de TaskbarInfo não valem mais
         _currentTaskbar = null;
 
         foreach (var taskbar in _taskbars)
@@ -1543,6 +1543,35 @@ public partial class MainWindow : Window
         entity.FacingRight = true;
     }
 
+    private const double TOPMOST_INTERVAL_MS = 1000;
+    private const double TASKBAR_HIDDEN_CACHE_MS = 250;
+    private DateTime _lastTopmostUtc = DateTime.MinValue;
+    private readonly Dictionary<TaskbarService.TaskbarInfo, (DateTime AtUtc, bool Hidden)> _taskbarHiddenCache = new();
+
+    private void EnsureTopmostThrottled()
+    {
+        if (_isPaused || Opacity <= 0)
+            return;
+        var now = DateTime.UtcNow;
+        if (!IsDue(now, _lastTopmostUtc, TOPMOST_INTERVAL_MS))
+            return;
+        _lastTopmostUtc = now;
+        WindowHelper.EnsureTopmost(_windowHwnd);
+    }
+
+    /// <summary>IsTaskbarHidden (2 chamadas Win32) cacheado por taskbar a cada 250 ms.</summary>
+    private bool IsTaskbarHiddenCached(TaskbarService.TaskbarInfo taskbar)
+    {
+        var now = DateTime.UtcNow;
+        if (_taskbarHiddenCache.TryGetValue(taskbar, out var cached) &&
+            !IsDue(now, cached.AtUtc, TASKBAR_HIDDEN_CACHE_MS))
+            return cached.Hidden;
+
+        var hidden = TaskbarService.IsTaskbarHidden(taskbar);
+        _taskbarHiddenCache[taskbar] = (now, hidden);
+        return hidden;
+    }
+
     private void UpdateAutoHideVisibility()
     {
         if (_currentTaskbar == null)
@@ -1550,16 +1579,18 @@ public partial class MainWindow : Window
 
         // Esconder quando: taskbar auto-hidden OU monitor bloqueado por fullscreen
         // (fullscreen: só chega aqui se HandleFullscreenEviction não encontrou monitor livre)
-        var autoHide  = TaskbarService.IsTaskbarHidden(_currentTaskbar);
+        var autoHide  = IsTaskbarHiddenCached(_currentTaskbar);
         var fsBlocked = IsMonitorBlocked(_currentTaskbar);
         var hide = autoHide || fsBlocked;
+        if (!hide && Opacity <= 0)
+            _lastTopmostUtc = DateTime.MinValue; // voltou a aparecer: reafirma topmost já no próximo frame
         Opacity = hide ? 0 : 1;
 
         foreach (var pair in _enemyWindows)
         {
             var taskbar = GetEnemyTaskbar(pair.Key);
             var enemyHide = taskbar != null &&
-                (TaskbarService.IsTaskbarHidden(taskbar) || IsMonitorBlocked(taskbar));
+                (IsTaskbarHiddenCached(taskbar) || IsMonitorBlocked(taskbar));
             pair.Value.SetHidden(enemyHide);
         }
         _captureManager.SetHidden(hide);
@@ -1932,7 +1963,7 @@ public partial class MainWindow : Window
     private void RegisterEnemy(EnemyPet enemy, TaskbarService.TaskbarInfo taskbar)
     {
         var window = new PetWindow();
-        window.SetHidden(TaskbarService.IsTaskbarHidden(taskbar));
+        window.SetHidden(IsTaskbarHiddenCached(taskbar));
         window.EnemyClicked += () => OnEnemyClicked(enemy);
         window.Show();
 
