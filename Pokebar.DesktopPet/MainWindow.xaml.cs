@@ -1241,6 +1241,9 @@ public partial class MainWindow : Window
             return;
         if (_pokemon.State == EntityState.Fighting)
             return;
+        // Segurado pelo mouse: não prender na borda nem trocar de monitor (o mouse manda).
+        if (_isDragging)
+            return;
 
         var halfWidth = GetHalfWidthPx(_pokemon, _currentTaskbar);
         var minX = _currentTaskbar.TravelLeft  + halfWidth;
@@ -1429,6 +1432,36 @@ public partial class MainWindow : Window
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Taskbar onde o pet deve pousar ao ser solto em <paramref name="x"/>:
+    /// a que contém X ou, se X cair fora de todas, a mais próxima.
+    /// </summary>
+    internal static TaskbarService.TaskbarInfo? FindLandingTaskbar(
+        IReadOnlyList<TaskbarService.TaskbarInfo> taskbars, double x)
+    {
+        TaskbarService.TaskbarInfo? best = null;
+        var bestDist = double.MaxValue;
+        foreach (var tb in taskbars)
+        {
+            var dist = x < tb.TravelLeft ? tb.TravelLeft - x
+                     : x > tb.TravelRight ? x - tb.TravelRight
+                     : 0;
+            if (dist < bestDist)
+            {
+                bestDist = dist;
+                best = tb;
+            }
+        }
+        return best;
+    }
+
+    /// <summary>True se já passou <paramref name="intervalMs"/> desde <paramref name="last"/> (ou se o relógio voltou).</summary>
+    internal static bool IsDue(DateTime now, DateTime last, double intervalMs)
+    {
+        var elapsed = (now - last).TotalMilliseconds;
+        return elapsed >= intervalMs || elapsed < 0;
     }
 
     private TaskbarService.TaskbarInfo? GetNeighbor(TaskbarService.TaskbarInfo current, bool toRight)
@@ -2239,8 +2272,23 @@ public partial class MainWindow : Window
 
         if (wasDrag)
         {
-            // Start gravity: pet falls to ground at current X position
-            _gravityTargetY = _dragStartPokemonY; // ground Y
+            // Start gravity: pet falls to the ground of the monitor under the current X
+            // (or the nearest one), not the monitor where the drag started.
+            var landing = FindLandingTaskbar(_taskbars, _pokemon.X);
+            if (landing != null)
+            {
+                if (landing != _currentTaskbar)
+                    Log.Debug("Pet dropped on taskbar {Index}", landing.MonitorIndex);
+                _currentTaskbar = landing; // sem SetCurrentTaskbar: não teleporta Y, a gravidade cuida
+                var halfW = GetHalfWidthPx(_pokemon, landing);
+                _pokemon.X = Math.Clamp(_pokemon.X, landing.TravelLeft + halfW,
+                    Math.Max(landing.TravelLeft + halfW, landing.TravelRight - halfW));
+                _gravityTargetY = landing.GroundYPx - TASKBAR_MARGIN;
+            }
+            else
+            {
+                _gravityTargetY = _dragStartPokemonY;
+            }
             _gravityVelocityY = 0;
             _gravityActive = true;
             _clickIdleTimer = CLICK_IDLE_DURATION;
