@@ -38,6 +38,17 @@
       <Link>Assets\Final\pokemon_offsets_runtime.json</Link>
     </None>
   </ItemGroup>
+  <!-- Dados de evolucao e config padrao necessarios em runtime (app instalado) -->
+  <ItemGroup>
+    <None Include="..\Assets\evolution_data.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>Assets\evolution_data.json</Link>
+    </None>
+    <None Include="..\Assets\gameplay_default.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>Assets\gameplay_default.json</Link>
+    </None>
+  </ItemGroup>
   <ItemGroup>
     <Resource Include="Fonts\PressStart2P-Regular.ttf" />
   </ItemGroup>

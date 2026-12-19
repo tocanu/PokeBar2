@@ -18,6 +18,7 @@ public sealed class HotkeyService : IDisposable
     private const int HOTKEY_DIAGNOSTIC = 9002;
     private const int HOTKEY_SCREENSHOT = 9003;
     private const int HOTKEY_PCBOX = 9004;
+    private const int HOTKEY_FORCE_SHINY = 9005; // debug: forçar spawn shiny
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
@@ -48,6 +49,9 @@ public sealed class HotkeyService : IDisposable
     /// <summary>Disparado ao pressionar hotkey de PC Box.</summary>
     public event Action? PcBoxPressed;
 
+    /// <summary>Disparado ao pressionar Ctrl+Shift+Y — spawn shiny forçado (debug).</summary>
+    public event Action? ForceShinyPressed;
+
     /// <summary>
     /// Inicializa o serviço e registra as hotkeys configuradas.
     /// Deve ser chamado após SourceInitialized (quando o HWND já existe).
@@ -66,6 +70,9 @@ public sealed class HotkeyService : IDisposable
 
         if (!string.IsNullOrWhiteSpace(pcBoxHotkey))
             RegisterFromString(HOTKEY_PCBOX, pcBoxHotkey, "PcBox");
+
+        // Debug: Ctrl+Shift+Y força próximo spawn shiny
+        RegisterFromString(HOTKEY_FORCE_SHINY, "Ctrl+Shift+Y", "ForceShiny");
 
         Log.Information("HotkeyService initialized. PauseResume={Pause}, Diagnostic={Diag}, Screenshot={Screen}, PcBox={Box}",
             config.PauseResume, config.Diagnostic, screenshotHotkey ?? "none", pcBoxHotkey ?? "none");
@@ -205,6 +212,11 @@ public sealed class HotkeyService : IDisposable
             case HOTKEY_PCBOX:
                 Log.Debug("Hotkey pressed: PcBox");
                 PcBoxPressed?.Invoke();
+                handled = true;
+                break;
+            case HOTKEY_FORCE_SHINY:
+                Log.Debug("Hotkey pressed: ForceShiny (debug)");
+                ForceShinyPressed?.Invoke();
                 handled = true;
                 break;
         }

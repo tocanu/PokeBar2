@@ -32,7 +32,9 @@ public static class FullscreenService
     }
 
     private const uint MONITOR_DEFAULTTONULL = 0;
-    private const int GWL_EXSTYLE = -20;
+    private const int GWL_STYLE      = -16;
+    private const int GWL_EXSTYLE    = -20;
+    private const int WS_CAPTION     = 0x00C00000; // title bar (WS_BORDER | WS_DLGFRAME)
     private const int WS_EX_TOOLWINDOW = 0x00000080;
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -109,7 +111,7 @@ public static class FullscreenService
             if (monitor == IntPtr.Zero)
                 return true;
 
-            if (!IsFullscreenRect(rect, monitor))
+            if (!IsFullscreenRect(rect, monitor, hWnd))
                 return true;
 
             // Janela está em fullscreen — aplicar regras de whitelist/blacklist
@@ -190,12 +192,16 @@ public static class FullscreenService
             return true;
         if (className.Equals("WorkerW", StringComparison.OrdinalIgnoreCase))
             return true;
+        // Windows UWP system overlay (textinputhost, action center, etc.)
+        // These windows cover the entire monitor but are not user fullscreen apps.
+        if (className.Equals("Windows.UI.Core.CoreWindow", StringComparison.OrdinalIgnoreCase))
+            return true;
 
         var exStyle = GetWindowLong(hWnd, GWL_EXSTYLE);
         return (exStyle & WS_EX_TOOLWINDOW) != 0;
     }
 
-    private static bool IsFullscreenRect(RECT rect, IntPtr monitor)
+    private static bool IsFullscreenRect(RECT rect, IntPtr monitor, IntPtr hWnd)
     {
         var info = new MONITORINFO
         {
@@ -206,10 +212,20 @@ public static class FullscreenService
             return false;
 
         var tol = 2;
-        return rect.Left <= info.rcMonitor.Left + tol
-            && rect.Top <= info.rcMonitor.Top + tol
-            && rect.Right >= info.rcMonitor.Right - tol
+        bool coversMonitor = rect.Left <= info.rcMonitor.Left + tol
+            && rect.Top    <= info.rcMonitor.Top    + tol
+            && rect.Right  >= info.rcMonitor.Right  - tol
             && rect.Bottom >= info.rcMonitor.Bottom - tol;
+
+        if (!coversMonitor)
+            return false;
+
+        // A normal maximised window has WS_CAPTION (title bar). Exclude it —
+        // real fullscreen windows (exclusive or borderless windowed) have no caption.
+        // Note: maximised windows on monitors WITHOUT a taskbar have rcWork == rcMonitor,
+        // so they pass the size check above; the WS_CAPTION test rules them out.
+        var style = GetWindowLong(hWnd, GWL_STYLE);
+        return (style & WS_CAPTION) == 0;
     }
 
     private static string GetWindowClassName(IntPtr hWnd)

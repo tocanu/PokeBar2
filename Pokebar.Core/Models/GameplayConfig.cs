@@ -5,6 +5,14 @@ namespace Pokebar.Core.Models;
 /// </summary>
 public record GameplayConfig
 {
+    /// <summary>
+    /// Versão do schema de configuração. Usada para migrações automáticas quando
+    /// um campo novo é adicionado ou um default é alterado.
+    /// Incrementar <see cref="GameplayConfigMigrations.CurrentVersion"/> ao fazer
+    /// uma mudança que precisa ser aplicada a configs já gravadas.
+    /// </summary>
+    public int ConfigVersion { get; init; } = 0;
+
     public PlayerConfig Player { get; init; } = new();
     public EnemyConfig Enemy { get; init; } = new();
     public SpawnConfig Spawn { get; init; } = new();
@@ -130,7 +138,8 @@ public record WindowsIntegrationConfig
     public FullscreenConfig Fullscreen { get; init; } = new();
     public HotkeyConfig Hotkeys { get; init; } = new();
     public bool TrayIconEnabled { get; init; } = true;
-    public bool ToastNotificationsEnabled { get; init; } = true;
+    /// <summary>Notificações toast (balloon tips). Padrão OFF — ligar nas Settings.</summary>
+    public bool ToastNotificationsEnabled { get; init; } = false;
     public bool RespectReducedMotion { get; init; } = true;
     public bool RespectHighContrast { get; init; } = true;
 
@@ -142,6 +151,9 @@ public record WindowsIntegrationConfig
 
     /// <summary>Modo minimalista — reduz movimento e efeitos visuais.</summary>
     public bool MinimalMode { get; init; }
+
+    /// <summary>Mostrar pet sobre janelas fullscreen (jogos, projeção OBS, etc.). Padrão OFF.</summary>
+    public bool ShowOverFullscreen { get; init; } = false;
 
     /// <summary>Hotkey para screenshot do pet. Formato: "Ctrl+Shift+S"</summary>
     public string ScreenshotHotkey { get; init; } = "Ctrl+Shift+S";
@@ -212,8 +224,8 @@ public record MoodConfig
     /// <summary>Cooldown entre carícias (s) para evitar spam.</summary>
     public double PetCooldownSeconds { get; init; } = 3.0;
 
-    /// <summary>Habilitar balões de fala com emojis/texto.</summary>
-    public bool SpeechBubblesEnabled { get; init; } = true;
+    /// <summary>Habilitar balões de fala com emojis/texto. Padrão OFF — ligar nas Settings.</summary>
+    public bool SpeechBubblesEnabled { get; init; } = false;
 }
 
 /// <summary>
@@ -221,8 +233,8 @@ public record MoodConfig
 /// </summary>
 public record SfxConfig
 {
-    /// <summary>Habilitar efeitos sonoros GBA-style na interface.</summary>
-    public bool Enabled { get; init; } = true;
+    /// <summary>Habilitar efeitos sonoros GBA-style na interface. Padrão OFF — ligar nas Settings.</summary>
+    public bool Enabled { get; init; } = false;
 
     /// <summary>Volume de 0.0 a 1.0.</summary>
     public double Volume { get; init; } = 0.25;
@@ -239,8 +251,8 @@ public record SfxConfig
 /// </summary>
 public record ShinyConfig
 {
-    /// <summary>Chance de shiny ao spawnar (1 em N). Default: 1/512.</summary>
-    public int ShinyChanceDenominator { get; init; } = 512;
+    /// <summary>Chance de shiny ao spawnar (1 em N). Default: 1/4096 (taxa autêntica).</summary>
+    public int ShinyChanceDenominator { get; init; } = 4096;
 
     /// <summary>Se deve mostrar partículas de brilho no shiny.</summary>
     public bool ShowSparkleEffect { get; init; } = true;

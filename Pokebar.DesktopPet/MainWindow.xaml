@@ -9,9 +9,10 @@
         ResizeMode="NoResize"
         SizeToContent="WidthAndHeight">
     <Canvas x:Name="RootCanvas" Width="200" Height="200">
-        <Image x:Name="PokemonImage" 
-               Stretch="None" 
+        <Image x:Name="PokemonImage"
+               Stretch="None"
                RenderTransformOrigin="0.5,0.5"
+               RenderOptions.BitmapScalingMode="NearestNeighbor"
                Cursor="Hand"
                MouseLeftButtonDown="OnPokemonMouseDown"
                MouseLeftButtonUp="OnPokemonMouseUp"
@@ -21,23 +22,40 @@
             </Image.RenderTransform>
         </Image>
 
-        <!-- Speech bubble overlay -->
+        <!-- Speech bubble — GBA FR_DialogBox style (double border + pixel font) -->
         <Border x:Name="SpeechBubble"
-                Background="#F0F8F0F0"
-                BorderBrush="#C0283848"
-                BorderThickness="2"
-                CornerRadius="8"
-                Padding="8,4"
+                Style="{StaticResource FR_DialogBox}"
+                Padding="10,6"
                 Visibility="Collapsed"
-                IsHitTestVisible="False"
-                SnapsToDevicePixels="True">
-            <TextBlock x:Name="SpeechText"
-                       Foreground="#283848"
-                       FontFamily="Segoe UI Emoji"
-                       FontSize="13"
-                       FontWeight="SemiBold"
-                       TextWrapping="Wrap"
-                       MaxWidth="140"/>
+                IsHitTestVisible="False">
+            <!-- Inner highlight border (light line inside dark = Gen 3 look) -->
+            <Border Style="{StaticResource FR_DialogInnerBorder}" Padding="6,4">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Typewriter text -->
+                    <TextBlock x:Name="SpeechText"
+                               Grid.Row="0"
+                               FontFamily="{StaticResource FR_PixelFont}"
+                               FontSize="8"
+                               Foreground="{StaticResource FR_TextDarkBrush}"
+                               TextWrapping="Wrap"
+                               MaxWidth="130"
+                               TextOptions.TextFormattingMode="Display"
+                               TextOptions.TextRenderingMode="Aliased"/>
+
+                    <!-- Blinking ▼ cursor — shown while typewriter is active -->
+                    <TextBlock x:Name="SpeechCursor"
+                               Grid.Row="1"
+                               Style="{StaticResource FR_BlinkingCursor}"
+                               FontSize="7"
+                               HorizontalAlignment="Right"
+                               Visibility="Collapsed"/>
+                </Grid>
+            </Border>
         </Border>
 
         <!-- Heart particle container (for carinho) -->

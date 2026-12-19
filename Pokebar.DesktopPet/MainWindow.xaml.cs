@@ -1101,10 +1101,9 @@ public partial class MainWindow : Window
         UpdateTaskbarTravel();
         UpdateEnemyMovement();
         if (!_blockSpawns)
-        {
             UpdateSpawn(deltaTime);
-            _combatManager.Update(deltaTime, _pokemon, _entityManager.Enemies);
-        }
+        // Luta ativa precisa terminar mesmo com spawns bloqueados; só novas lutas são barradas
+        _combatManager.Update(deltaTime, _pokemon, _entityManager.Enemies, allowNewFights: !_blockSpawns && !_isDragging && !_gravityActive);
         UpdateCapture(deltaTime);
         CleanupDeadEnemies();
         UpdateAutoHideVisibility();
@@ -2182,6 +2181,9 @@ public partial class MainWindow : Window
     {
         if (e.ChangedButton != MouseButton.Left) return;
 
+        // Em batalha o pet não pode ser pego nem arrastado
+        if (_combatManager.IsActive) { e.Handled = true; return; }
+
         // Cancel gravity if picking up mid-fall
         _gravityActive = false;
         _gravityVelocityY = 0;
@@ -3159,6 +3161,7 @@ public partial class MainWindow : Window
         var baseDir = AppContext.BaseDirectory;
         var candidates = new[]
         {
+            Path.Combine(baseDir, "Assets", filename),
             Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "..", "Assets", filename)),
             Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "Assets", filename)),
             Path.GetFullPath(Path.Combine("Assets", filename))

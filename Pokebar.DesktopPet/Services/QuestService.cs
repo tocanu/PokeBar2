@@ -12,6 +12,7 @@ namespace Pokebar.DesktopPet.Services;
 public class QuestService
 {
     private readonly QuestConfig _config;
+    private readonly Func<DateTime> _clock;
     private readonly Random _random = new();
     private readonly List<Quest> _questPool;
     private readonly List<Quest> _dailyQuestPool;
@@ -23,7 +24,7 @@ public class QuestService
     // Se o app ficasse aberto além da meia-noite as dailies nunca eram resetadas.
     private const double MIDNIGHT_CHECK_INTERVAL_SECONDS = 30.0;
     private double _midnightCheckTimer;
-    private DateTime _lastCheckedDate = DateTime.UtcNow.Date;
+    private DateTime _lastCheckedDate;
 
     /// <summary>Missões ativas com progresso.</summary>
     public List<QuestProgress> ActiveQuests { get; private set; } = new();
@@ -50,9 +51,11 @@ public class QuestService
     /// <summary>Disparado quando uma missão é completada.</summary>
     public event Action<Quest, QuestProgress>? QuestCompleted;
 
-    public QuestService(QuestConfig config)
+    public QuestService(QuestConfig config, Func<DateTime>? clock = null)
     {
         _config = config;
+        _clock = clock ?? (() => DateTime.Now);
+        _lastCheckedDate = _clock().Date;
         _questPool = BuildQuestPool();
         _dailyQuestPool = BuildDailyQuestPool();
     }
@@ -70,7 +73,7 @@ public class QuestService
         // Sincronizar _lastCheckedDate com a data atual após restaurar o save,
         // para que a verificação de virada de dia não dispare imediatamente no boot
         // (CheckDailyReset já é chamado via EnsureInitialQuests logo em seguida).
-        _lastCheckedDate = DateTime.UtcNow.Date;
+        _lastCheckedDate = _clock().Date;
     }
 
     /// <summary>
@@ -86,7 +89,7 @@ public class QuestService
         if (_midnightCheckTimer >= MIDNIGHT_CHECK_INTERVAL_SECONDS)
         {
             _midnightCheckTimer = 0;
-            var today = DateTime.UtcNow.Date;
+            var today = _clock().Date;
             if (today != _lastCheckedDate)
             {
                 _lastCheckedDate = today;
@@ -167,11 +170,11 @@ public class QuestService
             // Se era daily quest, atualizar streak
             if (quest.IsDaily && DailyQuestIds.Contains(questId))
             {
-                var today = DateTime.UtcNow.Date;
+                var today = _clock().Date;
                 if (LastDailyDate?.Date != today)
                 {
                     DailyStreak++;
-                    LastDailyDate = DateTime.UtcNow;
+                    LastDailyDate = _clock();
                     Log.Information("Daily streak updated: {Streak} days", DailyStreak);
                 }
             }
@@ -200,7 +203,7 @@ public class QuestService
     {
         if (!_config.DailyQuestsEnabled) return;
 
-        var today = DateTime.UtcNow.Date;
+        var today = _clock().Date;
 
         // BUG FIX: usar LastDailyGeneratedDate (data de GERAÇÃO) como guard,
         // não LastDailyDate (data de CLAIM).
@@ -302,7 +305,7 @@ public class QuestService
             CurrentAmount = 0,
             Completed = false,
             RewardClaimed = false,
-            StartedAt = DateTime.UtcNow
+            StartedAt = _clock()
         });
 
         Log.Information("Quest generated: {QuestId} ({Objective} x{Target})",
@@ -444,7 +447,7 @@ public class QuestService
         // BUG FIX: marcar data de geração ANTES de gerar as quests.
         // Isso garante que, mesmo se o processo for encerrado durante a geração,
         // uma nova reinicialização no mesmo dia não tente regenerar novamente.
-        LastDailyGeneratedDate = DateTime.UtcNow;
+        LastDailyGeneratedDate = _clock();
 
         var count = Math.Min(_config.DailyQuestCount, _dailyQuestPool.Count);
         var shuffled = _dailyQuestPool.OrderBy(_ => _random.Next()).Take(count).ToList();
@@ -458,7 +461,7 @@ public class QuestService
                 CurrentAmount = 0,
                 Completed = false,
                 RewardClaimed = false,
-                StartedAt = DateTime.UtcNow
+                StartedAt = _clock()
             });
             Log.Information("Daily quest generated: {QuestId} ({Objective} x{Target})",
                 quest.Id, quest.Objective, quest.TargetAmount);

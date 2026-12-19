@@ -82,7 +82,7 @@ Objetivo: manter o que ja funciona, corrigir riscos de regressao e reduzir laten
 - [ ] Checar comportamento quando `PresentationSource.FromVisual` retorna null (janela minimizada ou fora de arvore visual).
 
 ### Combate e captura
-- [ ] Verificar que `Sleep` expira corretamente: `sleepLeft` chega a 0, `IsSkippedByStatus` retorna `false`, mas `enemy.ActiveStatus` ainda pode estar em `Sleep` apos o combate (nunca e limpo no `ResolveCombat` se o inimigo perdeu dormindo).
+- [x] Verificar que `Sleep` expira corretamente: `sleepLeft` chega a 0, `IsSkippedByStatus` retorna `false`, mas `enemy.ActiveStatus` ainda pode estar em `Sleep` apos o combate (nunca e limpo no `ResolveCombat` se o inimigo perdeu dormindo). **FIXED**: `pStatus`/`eStatus` sao limpos para `None` logo apos a chamada a `IsSkippedByStatus` quando `sleepLeft == 0`.
 - [ ] Confirmar que `CombatResult.EnemyStatus` e aplicado corretamente a `enemy.ActiveStatus` para bonus de captura — e que status `Sleep` pos-combate aumenta chance mas nao bloqueia a animacao de capture ball.
 - [ ] Auditar `CaptureManager.TryStartCapture`: `scale` passado vem de `taskbar?.DpiScale ?? 1.0` — mesma raiz do Bug 1; verificar se posicionamento da capture ball esta correto em DPI misto.
 
@@ -108,13 +108,13 @@ Objetivo: manter o que ja funciona, corrigir riscos de regressao e reduzir laten
 - [x] Resetar/regerar spawn pool dinamico quando o player trocar de Pokemon no PC Box.
 - [x] Persistir `ActiveProfileId` e `TotalPets` corretamente no save.
 - [x] Fechar lacunas de configuracao sem efeito real (`MinimalMode`, `RespectHighContrast`, `VsyncEnabled`, parte dos parametros de captura).
-- [ ] [Alta] Separar controle de daily por `LastDailyGeneratedDate` e `LastDailyCompletedDate` para evitar reset/regeracao no mesmo dia sem conclusao (`QuestService`).
-- [ ] [Alta] Limpar status `Sleep` ao expirar no combate para nao manter bonus indevido de captura (`CombatManager`/`CaptureManager`).
-- [ ] [Media] Corrigir aplicacao de volume de SFX: alterar `Volume` deve regerar/atualizar cache de audio (`UiSfxService`).
-- [ ] [Media] Corrigir risco de som truncado por descarte imediato de `MemoryStream`/`SoundPlayer` no `Play()` (`UiSfxService`).
+- [x] [Alta] Separar controle de daily por `LastDailyGeneratedDate` e `LastDailyCompletedDate` para evitar reset/regeracao no mesmo dia sem conclusao (`QuestService`).
+- [x] [Alta] Limpar status `Sleep` ao expirar no combate para nao manter bonus indevido de captura (`CombatManager`/`CaptureManager`).
+- [x] [Media] Corrigir aplicacao de volume de SFX: alterar `Volume` deve regerar/atualizar cache de audio (`UiSfxService`).
+- [x] [Media] Corrigir risco de som truncado por descarte imediato de `MemoryStream`/`SoundPlayer` no `Play()` (`UiSfxService`).
 - [ ] [Media] Adicionar chaves de localizacao faltantes em `locale/en-US.json` e `locale/pt-BR.json` (Pokedex, stats novas, history).
-- [ ] [Media] Rodar `CheckDailyReset()` continuamente durante runtime (virada de dia com app aberto), nao so na inicializacao.
-- [ ] [Baixa] Corrigir caractere invalido no icone de estatistica de derrotas em `SettingsWindow`.
+- [x] [Media] Rodar `CheckDailyReset()` continuamente durante runtime (virada de dia com app aberto), nao so na inicializacao.
+- [x] [Baixa] Corrigir caractere invalido no icone de estatistica de derrotas em `SettingsWindow`.
 
 ### P1 - PROGRESSAO QUE DA VONTADE DE DEIXAR ABERTO
 

@@ -9,6 +9,7 @@ using Pokebar.Core.Localization;
 using Pokebar.Core.Models;
 using Pokebar.Core.Serialization;
 using Pokebar.DesktopPet.Animation;
+using Pokebar.DesktopPet.Services;
 
 namespace Pokebar.DesktopPet;
 
@@ -21,6 +22,7 @@ public partial class SettingsWindow : Window
     private readonly List<Achievement> _allAchievements;
     private readonly HashSet<int> _pokedexSeen;
     private readonly HashSet<int> _pokedexCaptured;
+    private readonly UiSfxService? _sfx;
 
     // Valores editados
     private double _editedSpeed;
@@ -30,6 +32,9 @@ public partial class SettingsWindow : Window
     private bool _editedToast;
     private bool _editedTray;
     private bool _editedDebug;
+    private bool _editedSfxEnabled;
+    private bool _editedSpeechBubbles;
+    private bool _editedShowOverFullscreen;
     private string? _editedLanguage;
     private string? _editedProfileId;
     private string _editedIconMode = "off";
@@ -53,7 +58,8 @@ public partial class SettingsWindow : Window
         int activeDex,
         List<Achievement>? achievements = null,
         HashSet<int>? pokedexSeen = null,
-        HashSet<int>? pokedexCaptured = null)
+        HashSet<int>? pokedexCaptured = null,
+        UiSfxService? sfx = null)
     {
         InitializeComponent();
 
@@ -64,6 +70,7 @@ public partial class SettingsWindow : Window
         _allAchievements = achievements ?? new List<Achievement>();
         _pokedexSeen = pokedexSeen ?? new HashSet<int>();
         _pokedexCaptured = pokedexCaptured ?? new HashSet<int>();
+        _sfx = sfx;
 
         LoadPreview(activeDex);
         LoadCurrentValues();
@@ -94,6 +101,12 @@ public partial class SettingsWindow : Window
         ChkToast.Content = Localizer.Get("settings.toast");
         ChkTray.Content = Localizer.Get("settings.tray");
         ChkDebug.Content = Localizer.Get("settings.debug");
+        ChkSfx.Content = Localizer.Get("settings.sfx");
+        SfxDescription.Text = Localizer.Get("settings.sfx_desc");
+        ChkSpeechBubble.Content = Localizer.Get("settings.speech");
+        SpeechBubbleDescription.Text = Localizer.Get("settings.speech_desc");
+        ChkShowOverFullscreen.Content = Localizer.Get("settings.showfullscreen");
+        ShowOverFullscreenDescription.Text = Localizer.Get("settings.showfullscreen_desc");
         SaveButton.Content = Localizer.Get("settings.save");
         CancelButton.Content = Localizer.Get("settings.cancel");
     }
@@ -120,6 +133,9 @@ public partial class SettingsWindow : Window
         _editedToast = _config.Windows.ToastNotificationsEnabled;
         _editedTray = _config.Windows.TrayIconEnabled;
         _editedDebug = _config.Performance.DebugOverlay;
+        _editedSfxEnabled = _config.Sfx.Enabled;
+        _editedSpeechBubbles = _config.Mood.SpeechBubblesEnabled;
+        _editedShowOverFullscreen = _config.Windows.ShowOverFullscreen;
         _editedLanguage = _appSettings.Language;
         _editedProfileId = _appSettings.ActiveProfileId;
 
@@ -131,6 +147,9 @@ public partial class SettingsWindow : Window
         ChkToast.IsChecked = _editedToast;
         ChkTray.IsChecked = _editedTray;
         ChkDebug.IsChecked = _editedDebug;
+        ChkSfx.IsChecked = _editedSfxEnabled;
+        ChkSpeechBubble.IsChecked = _editedSpeechBubbles;
+        ChkShowOverFullscreen.IsChecked = _editedShowOverFullscreen;
 
         // Language combo
         for (int i = 0; i < LanguageCombo.Items.Count; i++)
@@ -194,11 +213,20 @@ public partial class SettingsWindow : Window
     {
         StatsPanel.Children.Clear();
         var stats = _saveData.Stats;
+
+        // Nível e XP — topo das stats
+        AddStatRow("⭐", Localizer.Get("stats.level"), _saveData.Level.ToString());
+        var xpToNext = (int)(_config.Level.BaseXp * Math.Pow(_saveData.Level, _config.Level.GrowthFactor));
+        var xpDisplay = _saveData.Level >= _config.Level.MaxLevel
+            ? "MAX"
+            : $"{_saveData.Xp} / {xpToNext}";
+        AddStatRow("✨", Localizer.Get("stats.xp"), xpDisplay);
+
         AddStatRow("🏆", Localizer.Get("stats.captured"), stats.TotalCaptured.ToString());
         AddStatRow("❌", Localizer.Get("stats.capture_failed"), stats.TotalCaptureFailed.ToString());
         AddStatRow("⚔", Localizer.Get("stats.battles"), stats.TotalBattles.ToString());
         AddStatRow("🥇", Localizer.Get("stats.battles_won"), stats.TotalBattlesWon.ToString());
-        AddStatRow("�", Localizer.Get("stats.battles_lost"), stats.TotalBattlesLost.ToString());
+        AddStatRow("🥈", Localizer.Get("stats.battles_lost"), stats.TotalBattlesLost.ToString());
         AddStatRow("🔴", Localizer.Get("stats.pokeballs_used"), stats.TotalPokeballsUsed.ToString());
         AddStatRow("✨", Localizer.Get("stats.shiny_captured"), stats.TotalShinyCaptured.ToString());
         AddStatRow("🚶", Localizer.Get("stats.distance_walked"), FormatDistance(stats.TotalDistanceWalked));
@@ -442,40 +470,78 @@ public partial class SettingsWindow : Window
         _dirty = true;
     }
 
+    // ── Helpers ──────────────────────────────────────────────────────────────
+
+    /// <summary>Toca SFX de toggle e marca dirty. Extraído para evitar repetição.</summary>
+    private void ToggleChanged()
+    {
+        _sfx?.PlaySelect();
+        _dirty = true;
+    }
+
+    private void OnTabChanged(object sender, SelectionChangedEventArgs e)
+    {
+        // Disparar apenas quando a tab em si muda (não combos/listas dentro da tab)
+        if (e.Source is System.Windows.Controls.TabControl)
+            _sfx?.PlaySelect();
+    }
+
+    // ── Handlers ─────────────────────────────────────────────────────────────
+
     private void OnSilenceNotificationsChanged(object sender, RoutedEventArgs e)
     {
         _editedSilenceNotifications = ChkSilenceNotifications.IsChecked == true;
-        _dirty = true;
+        ToggleChanged();
     }
 
     private void OnBlockSpawnsChanged(object sender, RoutedEventArgs e)
     {
         _editedBlockSpawns = ChkBlockSpawns.IsChecked == true;
-        _dirty = true;
+        ToggleChanged();
     }
 
     private void OnMinimalChanged(object sender, RoutedEventArgs e)
     {
         _editedMinimal = ChkMinimal.IsChecked == true;
-        _dirty = true;
+        ToggleChanged();
     }
 
     private void OnToastChanged(object sender, RoutedEventArgs e)
     {
         _editedToast = ChkToast.IsChecked == true;
-        _dirty = true;
+        ToggleChanged();
     }
 
     private void OnTrayChanged(object sender, RoutedEventArgs e)
     {
         _editedTray = ChkTray.IsChecked == true;
-        _dirty = true;
+        ToggleChanged();
     }
 
     private void OnDebugChanged(object sender, RoutedEventArgs e)
     {
         _editedDebug = ChkDebug.IsChecked == true;
+        ToggleChanged();
+    }
+
+    private void OnSfxChanged(object sender, RoutedEventArgs e)
+    {
+        _editedSfxEnabled = ChkSfx.IsChecked == true;
+        // Tocar preview do SFX imediatamente se ligando (feedback direto)
+        if (_editedSfxEnabled) _sfx?.PlayConfirm();
         _dirty = true;
+    }
+
+    private void OnSpeechBubbleChanged(object sender, RoutedEventArgs e)
+    {
+        _editedSpeechBubbles = ChkSpeechBubble.IsChecked == true;
+        ToggleChanged();
+    }
+
+    private void OnShowOverFullscreenChanged(object sender, RoutedEventArgs e)
+    {
+        _editedShowOverFullscreen = ChkShowOverFullscreen.IsChecked == true;
+        ToggleChanged();
     }
 
     private void OnIconModeChanged(object sender, SelectionChangedEventArgs e)
@@ -483,6 +549,7 @@ public partial class SettingsWindow : Window
         if (IconModeCombo.SelectedItem is ComboBoxItem item && item.Tag is string tag)
         {
             _editedIconMode = tag;
+            _sfx?.PlaySelect();
             _dirty = true;
         }
     }
@@ -492,6 +559,7 @@ public partial class SettingsWindow : Window
         if (IconFreqCombo.SelectedItem is ComboBoxItem item && item.Tag is string tag)
         {
             _editedIconFreq = tag;
+            _sfx?.PlaySelect();
             _dirty = true;
         }
     }
@@ -515,6 +583,8 @@ public partial class SettingsWindow : Window
 
     private void OnSaveClick(object sender, RoutedEventArgs e)
     {
+        _sfx?.PlayConfirm();
+
         if (!_dirty)
         {
             DialogResult = false;
@@ -532,8 +602,11 @@ public partial class SettingsWindow : Window
                 BlockSpawns = _editedBlockSpawns,
                 MinimalMode = _editedMinimal,
                 ToastNotificationsEnabled = _editedToast,
-                TrayIconEnabled = _editedTray
+                TrayIconEnabled = _editedTray,
+                ShowOverFullscreen = _editedShowOverFullscreen
             },
+            Sfx = _config.Sfx with { Enabled = _editedSfxEnabled },
+            Mood = _config.Mood with { SpeechBubblesEnabled = _editedSpeechBubbles },
             DesktopIcons = _config.DesktopIcons with
             {
                 Mode = _editedIconMode,
@@ -558,6 +631,7 @@ public partial class SettingsWindow : Window
 
     private void OnCancelClick(object sender, RoutedEventArgs e)
     {
+        _sfx?.PlayCancel();
         DialogResult = false;
         Close();
     }
