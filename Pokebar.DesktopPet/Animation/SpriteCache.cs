@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -11,10 +11,11 @@ namespace Pokebar.DesktopPet.Animation;
 /// <summary>
 /// Cache LRU de AnimationClips carregados pelo SpriteLoader.
 /// Evita recarregar/recortar sprites do disco quando vários Pokémon do mesmo dex são usados.
-/// Thread-safe não é necessário (tudo roda na UI thread do WPF).
+/// Thread-safe: todo acesso ao estado do cache é protegido por lock (o carregamento roda fora do lock).
 /// </summary>
 public class SpriteCache
 {
+    private readonly object _gate = new();
     private readonly SpriteLoader _loader;
     private readonly int _maxEntries;
     private readonly Dictionary<string, CacheEntry> _cache = new();
@@ -39,26 +40,31 @@ public class SpriteCache
     {
         var uniqueId = new PokemonVariant(dex, formId).UniqueId;
 
-        if (_cache.TryGetValue(uniqueId, out var cached))
+        lock (_gate)
         {
-            Touch(uniqueId);
-            Log.Debug("SpriteCache HIT: {UniqueId} ({Count} entries cached)", uniqueId, _cache.Count);
-            return cached.Animations;
+            if (_cache.TryGetValue(uniqueId, out var cached))
+            {
+                Touch(uniqueId);
+                Log.Debug("SpriteCache HIT: {UniqueId} ({Count} entries cached)", uniqueId, _cache.Count);
+                return cached.Animations;
+            }
         }
 
-        // Cache miss — carregar do disco
+        // Cache miss — carregar do disco (fora do lock)
         var animations = LoadAnimationSet(dex, formId, config);
-        var entry = new CacheEntry(animations);
-        _cache[uniqueId] = entry;
-        _lruOrder.AddFirst(uniqueId);
-
-        // Evict se necessário
-        while (_cache.Count > _maxEntries)
+        lock (_gate)
         {
-            Evict();
+            // Outra thread pode ter inserido enquanto carregávamos
+            if (_cache.TryGetValue(uniqueId, out var existing))
+            {
+                Touch(uniqueId);
+                return existing.Animations;
+            }
+
+            Insert(uniqueId, dex, animations);
+            Log.Debug("SpriteCache MISS: {UniqueId} loaded ({Count} entries cached)", uniqueId, _cache.Count);
         }
 
-        Log.Debug("SpriteCache MISS: {UniqueId} loaded ({Count} entries cached)", uniqueId, _cache.Count);
         return animations;
     }
 
@@ -81,23 +87,35 @@ public class SpriteCache
         var uniqueId = new PokemonVariant(dex, formId).UniqueId;
 
         // Cache hit — retornar imediato
-        if (_cache.TryGetValue(uniqueId, out var cached))
+        lock (_gate)
         {
-            Touch(uniqueId);
-            Log.Debug("SpriteCache ASYNC HIT: {UniqueId}", uniqueId);
-            return Task.FromResult(cached.Animations);
-        }
+            if (_cache.TryGetValue(uniqueId, out var cached))
+            {
+                Touch(uniqueId);
+                Log.Debug("SpriteCache ASYNC HIT: {UniqueId}", uniqueId);
+                return Task.FromResult(cached.Animations);
+            }
 
-        // Se já tem um loading pendente, retornar a mesma task
-        if (_pendingLoads.TryGetValue(uniqueId, out var pending))
+            // Se já tem um loading pendente, retornar a mesma task
+            if (_pendingLoads.TryGetValue(uniqueId, out var pending))
+            {
+                Log.Debug("SpriteCache ASYNC COALESCE: {UniqueId}", uniqueId);
+                return pending;
+            }
+
+            // Cache miss — carregar em background
+            var task = Task.Run(() => LoadAnimationSet(dex, formId, config))
+                .ContinueWith(t => OnAsyncLoaded(t, uniqueId, dex), TaskScheduler.FromCurrentSynchronizationContext());
+
+            _pendingLoads[uniqueId] = task;
+            return task;
+        }
+    }
+
+    private PokemonAnimationSet OnAsyncLoaded(Task<PokemonAnimationSet> t, string uniqueId, int dex)
+    {
+        lock (_gate)
         {
-            Log.Debug("SpriteCache ASYNC COALESCE: {UniqueId}", uniqueId);
-            return pending;
-        }
-
-        // Cache miss — carregar em background
-        var task = Task.Run(() => LoadAnimationSet(dex, formId, config))
-            .ContinueWith(t =>
             {
                 _pendingLoads.Remove(uniqueId);
 
@@ -109,23 +127,14 @@ public class SpriteCache
                 }
 
                 var animations = t.Result;
-                // Inserir no cache (marshall-safe: chamado de volta no UI thread via Dispatcher)
-                if (!_cache.ContainsKey(uniqueId))
-                {
-                    var entry = new CacheEntry(animations);
-                    _cache[uniqueId] = entry;
-                    _lruOrder.AddFirst(uniqueId);
+                if (_cache.TryGetValue(uniqueId, out var existing))
+                    return existing.Animations;
 
-                    while (_cache.Count > _maxEntries)
-                        Evict();
-                }
-
+                Insert(uniqueId, dex, animations);
                 Log.Debug("SpriteCache ASYNC LOADED: {UniqueId} ({Count} entries)", uniqueId, _cache.Count);
                 return animations;
-            }, TaskScheduler.FromCurrentSynchronizationContext());
-
-        _pendingLoads[uniqueId] = task;
-        return task;
+            }
+        }
     }
 
     /// <summary>
@@ -134,10 +143,13 @@ public class SpriteCache
     /// </summary>
     public void Pin(string uniqueId)
     {
-        if (_cache.TryGetValue(uniqueId, out var entry))
+        lock (_gate)
         {
-            entry.Pinned = true;
-            Touch(uniqueId);
+            if (_cache.TryGetValue(uniqueId, out var entry))
+            {
+                entry.Pinned = true;
+                Touch(uniqueId);
+            }
         }
     }
 
@@ -146,9 +158,12 @@ public class SpriteCache
     /// </summary>
     public void Unpin(string uniqueId)
     {
-        if (_cache.TryGetValue(uniqueId, out var entry))
+        lock (_gate)
         {
-            entry.Pinned = false;
+            if (_cache.TryGetValue(uniqueId, out var entry))
+            {
+                entry.Pinned = false;
+            }
         }
     }
 
@@ -157,10 +172,14 @@ public class SpriteCache
     /// </summary>
     public void Invalidate(string uniqueId)
     {
-        if (_cache.Remove(uniqueId))
+        lock (_gate)
         {
-            _lruOrder.Remove(uniqueId);
-            Log.Debug("SpriteCache INVALIDATE: {UniqueId}", uniqueId);
+            if (_cache.Remove(uniqueId, out var entry))
+            {
+                _lruOrder.Remove(uniqueId);
+                EvictDexIfUnused(entry.Dex);
+                Log.Debug("SpriteCache INVALIDATE: {UniqueId}", uniqueId);
+            }
         }
     }
 
@@ -169,15 +188,19 @@ public class SpriteCache
     /// </summary>
     public void Clear()
     {
-        _cache.Clear();
-        _lruOrder.Clear();
+        lock (_gate)
+        {
+            _cache.Clear();
+            _lruOrder.Clear();
+            _loader.ClearBitmapCache();
+        }
         Log.Debug("SpriteCache CLEARED");
     }
 
     /// <summary>
     /// Número de entradas atualmente no cache.
     /// </summary>
-    public int Count => _cache.Count;
+    public int Count { get { lock (_gate) { return _cache.Count; } } }
 
     /// <summary>
     /// Acesso ao SpriteLoader subjacente (para TryGetOffset etc).
@@ -231,6 +254,26 @@ public class SpriteCache
             sleep, hop, sit, eat, lookUp, lay, deepBreath, pose, nod, shock);
     }
 
+    // Chamar com _gate adquirido.
+    private void Insert(string uniqueId, int dex, PokemonAnimationSet animations)
+    {
+        _cache[uniqueId] = new CacheEntry(animations, dex);
+        _lruOrder.Remove(uniqueId);
+        _lruOrder.AddFirst(uniqueId);
+
+        while (_cache.Count > _maxEntries)
+            Evict();
+    }
+
+    // Chamar com _gate adquirido: libera as folhas do dex se nenhuma forma dele resta no cache.
+    private void EvictDexIfUnused(int dex)
+    {
+        foreach (var e in _cache.Values)
+            if (e.Dex == dex)
+                return;
+        _loader.EvictDex(dex);
+    }
+
     private void Touch(string uniqueId)
     {
         _lruOrder.Remove(uniqueId);
@@ -252,6 +295,7 @@ public class SpriteCache
 
             _cache.Remove(key);
             _lruOrder.Remove(node);
+            EvictDexIfUnused(entry.Dex);
             Log.Debug("SpriteCache EVICT: {UniqueId}", key);
             return;
         }
@@ -260,19 +304,24 @@ public class SpriteCache
         if (_lruOrder.Last != null)
         {
             var key = _lruOrder.Last.Value;
+            var dexToEvict = _cache.TryGetValue(key, out var forced) ? forced.Dex : -1;
             _cache.Remove(key);
             _lruOrder.RemoveLast();
+            if (dexToEvict >= 0)
+                EvictDexIfUnused(dexToEvict);
             Log.Debug("SpriteCache FORCE-EVICT (all pinned): {UniqueId}", key);
         }
     }
 
     private sealed class CacheEntry
     {
-        public CacheEntry(PokemonAnimationSet animations)
+        public CacheEntry(PokemonAnimationSet animations, int dex)
         {
             Animations = animations;
+            Dex = dex;
         }
 
+        public int Dex { get; }
         public PokemonAnimationSet Animations { get; }
         public bool Pinned { get; set; }
     }

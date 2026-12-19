@@ -138,11 +138,16 @@ if (Test-Path $setupExe) {
     Write-Host "║  Arquivo : PokeBar-Setup-$Version.exe".PadRight(54) + "║" -ForegroundColor Green
     Write-Host "║  Tamanho : $($sizeMb) MB".PadRight(54) + "║" -ForegroundColor Green
     Write-Host "╚══════════════════════════════════════════════════════╝" -ForegroundColor Green
+    $hash = (Get-FileHash -Algorithm SHA256 $setupExe).Hash.ToLower()
+    $shaFile = "$setupExe.sha256"
+    "$hash  PokeBar-Setup-$Version.exe" | Set-Content -Path $shaFile -Encoding ascii
+    Write-Host "  SHA-256 gravado em: $shaFile"
+    Write-Host "  Cole no corpo da release: SHA256: $hash" -ForegroundColor Cyan
     Write-Host ""
     Write-Host "Próximos passos:" -ForegroundColor Cyan
     Write-Host "  1. Teste o instalador: .\dist\PokeBar-Setup-$Version.exe"
     Write-Host "  2. Crie uma tag Git:   git tag v$Version && git push --tags"
-    Write-Host "  3. Publique no GitHub: gh release create v$Version dist\PokeBar-Setup-$Version.exe --title 'PokeBar v$Version'"
+    Write-Host "  3. Publique no GitHub: gh release create v$Version dist\PokeBar-Setup-$Version.exe dist\PokeBar-Setup-$Version.exe.sha256 --title 'PokeBar v$Version'"
 } else {
     Write-Error "Arquivo de saída não encontrado: $setupExe"
     exit 1
