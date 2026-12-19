@@ -667,6 +667,7 @@ public partial class MainWindow : Window
     {
         var allAchievements = _achievementService?.AllAchievements.ToList() ?? new List<Achievement>();
         _sfxService?.PlaySelect();
+        FlushStatCounters(); // aba de estatísticas mostra distância e tempo de jogo
         var settings = new SettingsWindow(
             _config, _appSettings, _saveData, _spriteCache, _pokemon.Dex, allAchievements,
             _pokedexService?.Seen, _pokedexService?.Captured,
@@ -959,6 +960,7 @@ public partial class MainWindow : Window
     private void CheckAchievements()
     {
         if (_achievementService == null) return;
+        FlushStatCounters(); // conquista de playtime lê TotalPlayTimeSeconds
         var newlyUnlocked = _achievementService.CheckAndUnlock(
             _saveData.Stats, _pokemon.Party.Count, _pokemon.Pokeballs);
         if (newlyUnlocked.Count > 0)
@@ -1086,15 +1088,7 @@ public partial class MainWindow : Window
         // P2: Rastrear distância percorrida pelo pet
         var distanceMoved = Math.Abs(_pokemon.VelocityX * deltaTime);
         if (distanceMoved > 0.01)
-        {
-            _saveData = _saveData with
-            {
-                Stats = _saveData.Stats with
-                {
-                    TotalDistanceWalked = _saveData.Stats.TotalDistanceWalked + distanceMoved
-                }
-            };
-        }
+            _pendingDistanceWalked += distanceMoved;
 
         UpdateFullscreenMonitors();
         HandleFullscreenEviction(); // migrar pet/inimigos para monitor livre se o atual virou fullscreen
@@ -3018,16 +3012,31 @@ public partial class MainWindow : Window
             _pokemon.Pokeballs, POKEBALL_REFILL_CAP);
     }
 
-    private void UpdateAutoSave(double deltaTime)
+    // Contadores por frame: acumulam em double simples e só vão para _saveData.Stats
+    // em FlushStatCounters (save e leitura para exibir), sem alocar record por frame.
+    private double _pendingDistanceWalked;
+    private double _pendingPlayTimeSeconds;
+
+    private void FlushStatCounters()
     {
-        // Acumular playtime
+        if (_pendingDistanceWalked == 0 && _pendingPlayTimeSeconds == 0)
+            return;
         _saveData = _saveData with
         {
             Stats = _saveData.Stats with
             {
-                TotalPlayTimeSeconds = _saveData.Stats.TotalPlayTimeSeconds + deltaTime
+                TotalDistanceWalked = _saveData.Stats.TotalDistanceWalked + _pendingDistanceWalked,
+                TotalPlayTimeSeconds = _saveData.Stats.TotalPlayTimeSeconds + _pendingPlayTimeSeconds
             }
         };
+        _pendingDistanceWalked = 0;
+        _pendingPlayTimeSeconds = 0;
+    }
+
+    private void UpdateAutoSave(double deltaTime)
+    {
+        // Acumular playtime
+        _pendingPlayTimeSeconds += deltaTime;
 
         _autoSaveTimer += deltaTime;
         if (_autoSaveTimer >= AUTO_SAVE_INTERVAL)
@@ -3039,6 +3048,7 @@ public partial class MainWindow : Window
 
     private void PerformSave(string reason)
     {
+        FlushStatCounters();
         // Sincronizar estado do player → saveData, preservando campos FASE 6 e 7
         var baseSave = _pokemon.ToSaveData(_saveData.Stats);
         _saveData = baseSave with
