@@ -54,6 +54,16 @@ public static class ProfileManager
         catch (Exception ex)
         {
             Trace.TraceError("Failed to load settings: {0}", ex);
+            try
+            {
+                var copy = SafeFile.QuarantineCorrupt(path, DateTime.Now);
+                if (copy != null)
+                    Trace.TraceWarning("Settings ilegível; copia guardada em '{0}'", copy);
+            }
+            catch (Exception qex)
+            {
+                Trace.TraceWarning("Falha ao guardar copia das settings corrompidas: {0}", qex);
+            }
             return CreateDefaultSettings();
         }
     }
@@ -71,7 +81,7 @@ public static class ProfileManager
                 Directory.CreateDirectory(dir);
 
             var json = JsonSerializer.Serialize(settings, JsonOptions);
-            File.WriteAllText(path, json);
+            SafeFile.WriteAllTextAtomic(path, json);
         }
         catch (Exception ex)
         {
