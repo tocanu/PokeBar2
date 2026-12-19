@@ -940,6 +940,7 @@ public partial class MainWindow : Window
         catch (OperationCanceledException)
         {
             // Cancelado pelo usuário ou shutdown
+            UpdateTrayTooltip();
         }
         catch (Exception ex)
         {
@@ -950,6 +951,7 @@ public partial class MainWindow : Window
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
             _trayIcon?.SetCheckingUpdate(false);
+            UpdateTrayTooltip();
         }
     }
 
