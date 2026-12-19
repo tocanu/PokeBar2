@@ -111,6 +111,8 @@ public partial class MainWindow : Window
     private double _carryCooldown;
     private bool _carryScanPending;
     private bool _carryWanted;
+    private MouseStealState _lastMouseStealState;
+    private bool _lastCursorInZone;
     private const double CARRY_ROLL_INTERVAL = 10.0;
     private const double CARRY_COOLDOWN = 60.0;
 
@@ -2148,6 +2150,22 @@ public partial class MainWindow : Window
 
         if (target is { } t)
             CursorInterop.SetCursorPos((int)Math.Round(t.X), (int)Math.Round(t.Y));
+
+        var onBar = cx >= bar.Left && cx <= bar.Right && cy >= bar.Top && cy <= bar.Bottom;
+        var inZone = onBar && Math.Sqrt((cx - petX) * (cx - petX) + (cy - petY) * (cy - petY)) <= _config.Mischief.MouseStealTriggerRadiusPx;
+        if (inZone != _lastCursorInZone)
+        {
+            Log.Debug("Mouse steal: cursor {Dir} zona (blocked={Blocked}, estado={State})",
+                inZone ? "entrou na" : "saiu da", IsMischiefBlocked(), _mouseSteal.State);
+            _lastCursorInZone = inZone;
+        }
+
+        if (_mouseSteal.State != _lastMouseStealState)
+        {
+            Log.Debug("Mouse steal: {From} -> {To} (cursor {CX},{CY} pet {PX:F0},{PY:F0} bar {Bar})",
+                _lastMouseStealState, _mouseSteal.State, cx, cy, petX, petY, bar);
+            _lastMouseStealState = _mouseSteal.State;
+        }
     }
 
     /// <summary>Roda a travessura de carregar botão da barra. True enquanto ela controla o movimento do pet.</summary>

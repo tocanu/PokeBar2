@@ -74,6 +74,11 @@ public sealed class TaskbarButtonLocator
                 try
                 {
                     if (el.Current.IsOffscreen) continue;
+                    // Win11: bandeja, relógio e notificações são "SystemTray.*" — só apps e Iniciar
+                    var cls = el.Current.ClassName ?? "";
+                    var autoId = el.Current.AutomationId ?? "";
+                    if (cls.StartsWith("SystemTray", StringComparison.OrdinalIgnoreCase)
+                        || autoId is "SystemTrayIcon" or "NotifyItemIcon") continue;
                     var r = el.Current.BoundingRectangle;
                     if (r.IsEmpty || r.Width < 8 || r.Height < 8) continue;
                     int l = (int)r.Left, t = (int)r.Top, w = (int)r.Width, h = (int)r.Height;
