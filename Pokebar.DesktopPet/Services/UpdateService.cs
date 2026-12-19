@@ -4,7 +4,9 @@ using System.IO;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Serilog;
@@ -62,7 +64,8 @@ public static class UpdateService
         string Version,
         string DownloadUrl,
         long   SizeBytes,
-        string ReleaseNotes);
+        string ReleaseNotes,
+        string? Sha256 = null);
 
     // ── API pública ───────────────────────────────────────────────────────────
 
@@ -108,12 +111,25 @@ public static class UpdateService
                 return null;
             }
 
+            // Hash publicado: asset "<instalador>.sha256" ou linha no corpo da release
+            string? shaAssetText = null;
+            var shaAsset = Array.Find(release.Assets, a =>
+                a.Name.Equals(asset.Name + ".sha256", StringComparison.OrdinalIgnoreCase));
+            if (shaAsset is not null)
+            {
+                try { shaAssetText = await Http.GetStringAsync(shaAsset.BrowserDownloadUrl, ct); }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                { Log.Warning(ex, "Could not download {Name}", shaAsset.Name); }
+            }
+            var sha = UpdateIntegrity.ParseSha256(release.Body, shaAssetText, asset.Name);
+
             Log.Information("Update available: {Current} → {Latest}", CurrentVersion, latestVersion);
             return new UpdateAvailableInfo(
                 latestVersion.ToString(3),
                 asset.BrowserDownloadUrl,
                 asset.Size,
-                release.Body ?? "");
+                release.Body ?? "",
+                sha);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -137,42 +153,74 @@ public static class UpdateService
 
         Log.Information("Downloading update installer to {Path}", destination);
 
-        // Se já existe um download anterior com o mesmo nome, usar ele diretamente
+        var partial = destination + ".partial";
+
+        // Nunca confia em arquivo pré-existente: só reutiliza se o SHA-256 publicado bater.
         if (File.Exists(destination))
         {
-            var info2 = new FileInfo(destination);
-            if (info.SizeBytes <= 0 || info2.Length == info.SizeBytes)
+            if (!string.IsNullOrEmpty(info.Sha256) && UpdateIntegrity.Matches(destination, info.Sha256))
             {
-                Log.Information("Installer already cached at {Path}", destination);
+                Log.Information("Installer already cached and verified at {Path}", destination);
                 progress?.Report(1.0);
                 return destination;
             }
+            TryDelete(destination);
         }
+        TryDelete(partial);
 
-        using var response = await Http.GetAsync(
-            info.DownloadUrl,
-            HttpCompletionOption.ResponseHeadersRead, ct);
-        response.EnsureSuccessStatusCode();
-
-        var total = response.Content.Headers.ContentLength ?? info.SizeBytes;
-        await using var srcStream  = await response.Content.ReadAsStreamAsync(ct);
-        await using var dstStream  = new FileStream(destination, FileMode.Create, FileAccess.Write,
-                                         FileShare.None, 81920, useAsync: true);
-
-        var buffer     = new byte[81920];
-        long downloaded = 0;
-        int  read;
-
-        while ((read = await srcStream.ReadAsync(buffer, ct)) > 0)
+        try
         {
-            await dstStream.WriteAsync(buffer.AsMemory(0, read), ct);
-            downloaded += read;
-            if (total > 0)
-                progress?.Report((double)downloaded / total);
-        }
+            using var response = await Http.GetAsync(
+                info.DownloadUrl,
+                HttpCompletionOption.ResponseHeadersRead, ct);
+            response.EnsureSuccessStatusCode();
 
-        Log.Information("Download complete: {Path} ({Bytes} bytes)", destination, downloaded);
-        return destination;
+            var total = response.Content.Headers.ContentLength ?? info.SizeBytes;
+            long downloaded = 0;
+            await using (var srcStream = await response.Content.ReadAsStreamAsync(ct))
+            await using (var dstStream = new FileStream(partial, FileMode.Create, FileAccess.Write,
+                                             FileShare.None, 81920, useAsync: true))
+            {
+                var buffer = new byte[81920];
+                int read;
+                while ((read = await srcStream.ReadAsync(buffer, ct)) > 0)
+                {
+                    await dstStream.WriteAsync(buffer.AsMemory(0, read), ct);
+                    downloaded += read;
+                    if (total > 0)
+                        progress?.Report((double)downloaded / total);
+                }
+            }
+
+            if (!string.IsNullOrEmpty(info.Sha256))
+            {
+                if (!UpdateIntegrity.Matches(partial, info.Sha256))
+                {
+                    TryDelete(partial);
+                    Log.Error("Installer SHA-256 mismatch for {File}; download discarded", filename);
+                    throw new InvalidDataException("O instalador baixado não confere com o hash publicado (SHA-256).");
+                }
+            }
+            else
+            {
+                Log.Warning("Release {Version} does not publish a SHA-256; installer not verified", info.Version);
+            }
+
+            File.Move(partial, destination, overwrite: true);
+            Log.Information("Download complete: {Path} ({Bytes} bytes)", destination, downloaded);
+            return destination;
+        }
+        catch
+        {
+            TryDelete(partial);
+            throw;
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); }
+        catch (Exception ex) { Log.Warning(ex, "Could not delete {Path}", path); }
     }
 
     /// <summary>
@@ -212,5 +260,45 @@ public static class UpdateService
         if (string.IsNullOrWhiteSpace(tag)) return null;
         var clean = tag.TrimStart('v', 'V').Trim();
         return Version.TryParse(clean, out var v) ? v : null;
+    }
+}
+
+/// <summary>Parse e verificação do SHA-256 publicado para o instalador.</summary>
+public static class UpdateIntegrity
+{
+    private static readonly Regex HexRx = new(@"^[0-9a-fA-F]{64}$", RegexOptions.Compiled);
+    private static readonly Regex BodyRx = new(
+        @"SHA-?256\s*[:=]\s*(?<h>[0-9a-fA-F]{64})\b|^\s*(?<h2>[0-9a-fA-F]{64})\s+\*?(?<n>\S+)\s*$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.Multiline);
+
+    /// <summary>Hex minúsculo do hash esperado, ou null se a release não publicar.</summary>
+    public static string? ParseSha256(string? releaseBody, string? sha256AssetText, string installerName)
+    {
+        if (!string.IsNullOrWhiteSpace(sha256AssetText))
+        {
+            var first = sha256AssetText.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (first.Length > 0 && HexRx.IsMatch(first[0]))
+                return first[0].ToLowerInvariant();
+        }
+        if (!string.IsNullOrWhiteSpace(releaseBody))
+        {
+            foreach (Match m in BodyRx.Matches(releaseBody))
+            {
+                if (m.Groups["h"].Success)
+                    return m.Groups["h"].Value.ToLowerInvariant();
+                if (m.Groups["h2"].Success &&
+                    string.Equals(m.Groups["n"].Value, installerName, StringComparison.OrdinalIgnoreCase))
+                    return m.Groups["h2"].Value.ToLowerInvariant();
+            }
+        }
+        return null;
+    }
+
+    public static bool Matches(string filePath, string expectedHex)
+    {
+        if (string.IsNullOrWhiteSpace(expectedHex) || !File.Exists(filePath)) return false;
+        using var fs = File.OpenRead(filePath);
+        var actual = Convert.ToHexString(SHA256.HashData(fs));
+        return string.Equals(actual, expectedHex.Trim(), StringComparison.OrdinalIgnoreCase);
     }
 }

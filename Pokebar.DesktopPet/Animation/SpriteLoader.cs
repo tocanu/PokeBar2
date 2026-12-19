@@ -36,7 +36,9 @@ public class SpriteLoader
 
     private readonly Dictionary<string, OffsetAdjustment> _offsets;
     private readonly string _spriteBasePath;
+    private readonly object _gate = new();
     private readonly Dictionary<string, BitmapImage> _bitmapCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<int, HashSet<string>> _bitmapKeysByDex = new();
     private Func<int, string?>? _modPathResolver;
 
     public SpriteLoader(string offsetsJsonPath, string spriteBasePath)
@@ -52,7 +54,7 @@ public class SpriteLoader
     /// </summary>
     public void SetModPathResolver(Func<int, string?> resolver)
     {
-        _modPathResolver = resolver;
+        lock (_gate) { _modPathResolver = resolver; }
     }
 
     /// <summary>
@@ -68,7 +70,7 @@ public class SpriteLoader
         var count = 0;
         foreach (var (key, value) in modOffsets)
         {
-            _offsets[key] = value;
+            lock (_gate) { _offsets[key] = value; }
             count++;
         }
         return count;
@@ -76,7 +78,10 @@ public class SpriteLoader
 
     public bool TryGetOffset(string uniqueId, [NotNullWhen(true)] out OffsetAdjustment? offset)
     {
-        if (_offsets.TryGetValue(uniqueId, out var found))
+        bool ok;
+        OffsetAdjustment? found;
+        lock (_gate) { ok = _offsets.TryGetValue(uniqueId, out found); }
+        if (ok)
         {
             offset = found;
             return true;
@@ -101,14 +106,16 @@ public class SpriteLoader
             return LoadFightAnimation(dex, formId, uniqueId, frameTime);
         }
 
-        _offsets.TryGetValue(uniqueId, out var offset);
+        OffsetAdjustment? offset;
+        lock (_gate) { _offsets.TryGetValue(uniqueId, out offset); }
         var spritePath = ResolveSpritePath(dex, formId, offset, type);
         return LoadClipFromPath(dex, formId, uniqueId, spritePath, offset, type, rowsToUse, columnsToUse, requireSelection, frameTime);
     }
 
     private AnimationClip? LoadFightAnimation(int dex, string formId, string uniqueId, double frameTime)
     {
-        _offsets.TryGetValue(uniqueId, out var offset);
+        OffsetAdjustment? offset;
+        lock (_gate) { _offsets.TryGetValue(uniqueId, out offset); }
         var fightPath = ResolveFightSpritePath(dex, formId, offset);
         
         // Tenta carregar fight animation usando apenas linha 3 (direita, 0-based = 2)
@@ -165,7 +172,7 @@ public class SpriteLoader
         if (string.IsNullOrWhiteSpace(spritePath) || !File.Exists(spritePath))
             return null;
 
-        var sheet = LoadBitmap(spritePath);
+        var sheet = LoadBitmap(spritePath, dex);
         var (grid, frame) = GetGridAndFrame(sheet, spritePath, offset, type);
 
         if (grid.Rows <= 0 || grid.Columns <= 0 || frame.Width <= 0 || frame.Height <= 0)
@@ -473,12 +480,16 @@ public class SpriteLoader
         return null;
     }
 
-    private BitmapImage LoadBitmap(string path)
+    private BitmapImage LoadBitmap(string path, int dex)
     {
         var fullPath = Path.GetFullPath(path);
-        if (_bitmapCache.TryGetValue(fullPath, out var cached))
-            return cached;
+        lock (_gate)
+        {
+            if (_bitmapCache.TryGetValue(fullPath, out var cached))
+                return cached;
+        }
 
+        // Decodifica fora do lock (I/O pesado)
         var bitmap = new BitmapImage();
         bitmap.BeginInit();
         bitmap.CacheOption = BitmapCacheOption.OnLoad;
@@ -487,8 +498,39 @@ public class SpriteLoader
         if (bitmap.CanFreeze)
             bitmap.Freeze();
 
-        _bitmapCache[fullPath] = bitmap;
-        return bitmap;
+        lock (_gate)
+        {
+            // Double-check: outra thread pode ter carregado enquanto decodificavamos
+            if (_bitmapCache.TryGetValue(fullPath, out var existing))
+                return existing;
+
+            _bitmapCache[fullPath] = bitmap;
+            if (!_bitmapKeysByDex.TryGetValue(dex, out var keys))
+                _bitmapKeysByDex[dex] = keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            keys.Add(fullPath);
+            return bitmap;
+        }
+    }
+
+    internal BitmapImage LoadBitmapForTests(string path, int dex) => LoadBitmap(path, dex);
+
+    internal int BitmapCacheCount
+    {
+        get { lock (_gate) { return _bitmapCache.Count; } }
+    }
+
+    /// <summary>
+    /// Remove do cache as folhas de sprite de um dex (chamado quando o SpriteCache descarta o dex por LRU).
+    /// </summary>
+    public void EvictDex(int dex)
+    {
+        lock (_gate)
+        {
+            if (!_bitmapKeysByDex.Remove(dex, out var keys))
+                return;
+            foreach (var key in keys)
+                _bitmapCache.Remove(key);
+        }
     }
 
     /// <summary>
@@ -496,7 +538,11 @@ public class SpriteLoader
     /// </summary>
     public void ClearBitmapCache()
     {
-        _bitmapCache.Clear();
+        lock (_gate)
+        {
+            _bitmapCache.Clear();
+            _bitmapKeysByDex.Clear();
+        }
     }
 
     private static (SpriteGrid Grid, FrameSize Frame) GetGridAndFrame(

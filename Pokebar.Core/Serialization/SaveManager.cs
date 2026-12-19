@@ -59,8 +59,16 @@ public static class SaveManager
         if (data != null)
         {
             Trace.TraceWarning("Save principal corrompido, restaurado do backup: '{0}'", backupPath);
+            // Guardar o principal ilegível antes de restaurar o backup por cima
+            QuarantineQuietly(path);
             // Restaurar o backup como principal
             try { File.Copy(backupPath, path, true); } catch { /* best effort */ }
+        }
+        else
+        {
+            // Principal e backup ilegíveis (ou ausentes): guardar cópias antes que o autosave sobrescreva
+            QuarantineQuietly(path);
+            QuarantineQuietly(backupPath);
         }
 
         return data;
@@ -77,14 +85,11 @@ public static class SaveManager
             var dir = GetSaveDirectory();
             var path = Path.Combine(dir, SaveFileName);
             var backupPath = Path.Combine(dir, BackupFileName);
-            var tmpPath = path + ".tmp";
 
             // Atualizar timestamp
             data = data with { LastSaved = DateTime.UtcNow };
 
-            // Serializar para arquivo temporário
             var json = JsonSerializer.Serialize(data, JsonOptions);
-            File.WriteAllText(tmpPath, json);
 
             // Backup do save anterior (se existir)
             if (File.Exists(path))
@@ -92,8 +97,8 @@ public static class SaveManager
                 try { File.Copy(path, backupPath, true); } catch { /* best effort */ }
             }
 
-            // Mover tmp → principal (atômico no mesmo volume)
-            File.Move(tmpPath, path, true);
+            // Grava em .tmp e troca pelo principal
+            SafeFile.WriteAllTextAtomic(path, json);
 
             return true;
         }
@@ -123,6 +128,20 @@ public static class SaveManager
 
         if (File.Exists(path)) File.Delete(path);
         if (File.Exists(backupPath)) File.Delete(backupPath);
+    }
+
+    private static void QuarantineQuietly(string path)
+    {
+        try
+        {
+            var copy = SafeFile.QuarantineCorrupt(path, DateTime.Now);
+            if (copy != null)
+                Trace.TraceWarning("Save ilegível; copia guardada em '{0}'", copy);
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning("Falha ao guardar copia do save corrompido '{0}': {1}", path, ex);
+        }
     }
 
     private static SaveData? TryLoadFrom(string path)

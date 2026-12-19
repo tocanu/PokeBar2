@@ -37,6 +37,7 @@ public static class GameplayConfigLoader
         catch (Exception ex)
         {
             Trace.TraceError("Falha ao carregar GameplayConfig em '{0}': {1}", filePath, ex);
+            QuarantineQuietly(filePath);
             return new GameplayConfig();
         }
 
@@ -66,7 +67,21 @@ public static class GameplayConfigLoader
         }
 
         var json = JsonSerializer.Serialize(config, JsonOptions);
-        File.WriteAllText(filePath, json);
+        SafeFile.WriteAllTextAtomic(filePath, json);
+    }
+
+    private static void QuarantineQuietly(string filePath)
+    {
+        try
+        {
+            var copy = SafeFile.QuarantineCorrupt(filePath, DateTime.Now);
+            if (copy != null)
+                Trace.TraceWarning("GameplayConfig ilegível; copia guardada em '{0}'", copy);
+        }
+        catch (Exception qex)
+        {
+            Trace.TraceWarning("Falha ao guardar copia do config corrompido '{0}': {1}", filePath, qex);
+        }
     }
 
     /// <summary>

@@ -14,7 +14,7 @@ namespace Pokebar.DesktopPet.Services;
 /// Gerencia o ciclo de brincadeira: selecionar ícone, carregar, arrastar e soltar.
 /// Suporta 3 modos: off, fake (overlay visual), real (move ícone real).
 /// </summary>
-public sealed class DesktopIconService
+public sealed class DesktopIconService : IDisposable
 {
     private readonly DesktopIconConfig _config;
     private readonly Random _random = new();
@@ -113,12 +113,14 @@ public sealed class DesktopIconService
             AutoArrangeFallback?.Invoke();
         }
 
-        // Save initial layout for restore (real mode only)
+        // Layout "original" para restaurar (real mode only). Só é capturado quando ainda não
+        // existe o arquivo: a partir daí o arquivo é a referência. Recapturar a cada abertura
+        // (ou a cada save de config) faria os ícones já arrastados pelo pet virarem "originais".
         if (IsRealMode && !_autoArrangeDetected)
         {
-            _savedLayout = DesktopIconInterop.SaveLayout(_listViewHandle);
-            PersistLayout(_savedLayout);
-            Log.Information("DesktopIconService: Saved initial layout ({Count} icons)", _savedLayout.Count);
+            var handle = _listViewHandle;
+            _savedLayout = LoadOrCreateReferenceLayout(LayoutPath, () => DesktopIconInterop.SaveLayout(handle));
+            Log.Information("DesktopIconService: Reference layout ready ({Count} icons)", _savedLayout.Count);
         }
 
         Log.Information("DesktopIconService: Initialized. Mode={Mode}, Frequency={Freq}, Icons={Count}, AutoArrange={AA}",
@@ -258,6 +260,36 @@ public sealed class DesktopIconService
     }
 
     /// <summary>
+    /// Devolve o ícone carregado à posição original (se houver) e solta todos os assinantes
+    /// dos eventos, para que a instância antiga não segure o MainWindow nem dispare mais nada.
+    /// </summary>
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        if (IsPlaying && IsRealMode && !_autoArrangeDetected && _targetIcon != null && _listViewHandle != IntPtr.Zero)
+        {
+            DesktopIconInterop.SetIconPosition(_listViewHandle, _targetIcon.Index,
+                _targetOriginalX, _targetOriginalY);
+        }
+        _targetIcon = null;
+        _state = IconPlayState.Idle;
+
+        PlayStarted = null;
+        PlayEnded = null;
+        AutoArrangeFallback = null;
+        _sfxService = null;
+    }
+
+    private bool _disposed;
+
+    internal int SubscriberCountForTest =>
+        (PlayStarted?.GetInvocationList().Length ?? 0) +
+        (PlayEnded?.GetInvocationList().Length ?? 0) +
+        (AutoArrangeFallback?.GetInvocationList().Length ?? 0);
+
+    /// <summary>
     /// Restore all icons to their saved layout positions (for Settings button).
     /// </summary>
     public int RestoreLayout()
@@ -265,7 +297,7 @@ public sealed class DesktopIconService
         if (_savedLayout == null || _savedLayout.Count == 0 || _listViewHandle == IntPtr.Zero)
             return 0;
 
-        var persisted = LoadPersistedLayout();
+        var persisted = LoadPersistedLayout(LayoutPath);
         var layout = persisted ?? _savedLayout;
 
         return DesktopIconInterop.RestoreLayout(_listViewHandle, layout);
@@ -298,15 +330,8 @@ public sealed class DesktopIconService
 
     private void FinishPlay()
     {
-        if (IsRealMode && !_autoArrangeDetected && _targetIcon != null)
-        {
-            // Real mode: icon stays at new position, update saved layout
-            var newX = _targetOriginalX + (int)_carryOffsetX;
-            if (_savedLayout != null)
-            {
-                _savedLayout[_targetIcon.Name] = (newX, _targetOriginalY);
-            }
-        }
+        // Real mode: o ícone fica na posição nova. O layout de referência (_savedLayout)
+        // NÃO é atualizado: ele é o arranjo original do usuário, usado em "Restaurar layout".
 
         Log.Debug("DesktopIconService: Play finished with '{Name}', entering cooldown", _targetIcon?.Name);
 
@@ -356,16 +381,34 @@ public sealed class DesktopIconService
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "Pokebar", "desktop_icon_layout.json");
 
-    private static void PersistLayout(Dictionary<string, (int X, int Y)> layout)
+    /// <summary>
+    /// Devolve o layout de referência: o do arquivo, se existir e for legível; senão captura
+    /// o atual com <paramref name="captureCurrent"/> e grava uma única vez.
+    /// </summary>
+    internal static Dictionary<string, (int X, int Y)> LoadOrCreateReferenceLayout(
+        string path, Func<Dictionary<string, (int X, int Y)>> captureCurrent)
+    {
+        var persisted = LoadPersistedLayout(path);
+        if (persisted != null)
+            return persisted;
+
+        var current = captureCurrent();
+        // Arquivo existe mas está ilegível: não sobrescreve a referência do usuário
+        if (!File.Exists(path))
+            PersistLayout(path, current);
+        return current;
+    }
+
+    private static void PersistLayout(string path, Dictionary<string, (int X, int Y)> layout)
     {
         try
         {
-            var dir = Path.GetDirectoryName(LayoutPath);
+            var dir = Path.GetDirectoryName(path);
             if (dir != null) Directory.CreateDirectory(dir);
 
             var dict = layout.ToDictionary(kv => kv.Key, kv => new int[] { kv.Value.X, kv.Value.Y });
             var json = JsonSerializer.Serialize(dict, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(LayoutPath, json);
+            File.WriteAllText(path, json);
         }
         catch (Exception ex)
         {
@@ -373,12 +416,12 @@ public sealed class DesktopIconService
         }
     }
 
-    private static Dictionary<string, (int X, int Y)>? LoadPersistedLayout()
+    private static Dictionary<string, (int X, int Y)>? LoadPersistedLayout(string path)
     {
         try
         {
-            if (!File.Exists(LayoutPath)) return null;
-            var json = File.ReadAllText(LayoutPath);
+            if (!File.Exists(path)) return null;
+            var json = File.ReadAllText(path);
             var dict = JsonSerializer.Deserialize<Dictionary<string, int[]>>(json);
             if (dict == null) return null;
             return dict.ToDictionary(kv => kv.Key, kv => (kv.Value[0], kv.Value[1]));

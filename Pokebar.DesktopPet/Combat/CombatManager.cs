@@ -142,13 +142,18 @@ public class CombatManager
             EnemyPrevState = enemy.State
         };
 
+        // Lado de cada um = de onde veio no encontro (velocidade relativa), não a posição atual:
+        // a colisão pode ser detectada depois de os centros já terem se cruzado.
+        var relativeVelocity = player.VelocityX - enemy.VelocityX;
+        var playerOnLeft = relativeVelocity != 0 ? relativeVelocity > 0 : player.X <= enemy.X;
+
         // Para os movimentos
         player.VelocityX = 0;
         enemy.VelocityX = 0;
 
-        // Posiciona frente a frente com espaçamento, mantendo posições relativas
+        // Posiciona frente a frente com espaçamento, mantendo a ordem do encontro
         var mid = (player.X + enemy.X) / 2;
-        if (player.X <= enemy.X)
+        if (playerOnLeft)
         {
             player.X = mid - (_spacing / 2);
             enemy.X = mid + (_spacing / 2);
