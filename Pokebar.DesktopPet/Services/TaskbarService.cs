@@ -109,11 +109,11 @@ public class TaskbarService
         public double TravelRight => MonitorBoundsPx.Right;
 
         /// <summary>
-        /// Linha do chão onde o pet caminha. Fica um oitavo da altura da barra acima da base:
+        /// Linha do chão onde o pet caminha. Fica 1/16 da altura da barra acima da base:
         /// colado na última linha da tela, a borda física do monitor escondia os pés.
         /// </summary>
         public double GroundYPx => Position == TaskbarPosition.Bottom
-            ? BoundsPx.Bottom - Math.Round(BoundsPx.Height / 8)
+            ? BoundsPx.Bottom - Math.Round(BoundsPx.Height / 16)
             : BoundsPx.Bottom;
     }
 
