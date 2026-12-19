@@ -39,7 +39,8 @@
 
             <!-- ═══ SETTINGS TABS ═══ -->
             <Border Grid.Row="1" Style="{StaticResource FR_InnerPanel}" Margin="3">
-                <TabControl Style="{StaticResource FR_TabControl}">
+                <TabControl Style="{StaticResource FR_TabControl}"
+                            SelectionChanged="OnTabChanged">
 
                     <!-- General -->
                     <TabItem x:Name="TabGeneral" Header="GENERAL" 
@@ -125,11 +126,41 @@
                                           Checked="OnTrayChanged" 
                                           Unchecked="OnTrayChanged"/>
 
-                                <CheckBox x:Name="ChkDebug" 
+                                <CheckBox x:Name="ChkDebug"
                                           Style="{StaticResource FR_CheckBox}"
                                           Content="Debug Overlay" Margin="0,0,0,6"
-                                          Checked="OnDebugChanged" 
+                                          Checked="OnDebugChanged"
                                           Unchecked="OnDebugChanged"/>
+
+                                <CheckBox x:Name="ChkSfx"
+                                          Style="{StaticResource FR_CheckBox}"
+                                          Content="Sound Effects" Margin="0,0,0,6"
+                                          Checked="OnSfxChanged"
+                                          Unchecked="OnSfxChanged"/>
+                                <TextBlock x:Name="SfxDescription"
+                                           Text="GBA-style UI sounds (select, confirm, capture)."
+                                           Style="{StaticResource FR_SmallText}"
+                                           Margin="26,0,0,12"/>
+
+                                <CheckBox x:Name="ChkSpeechBubble"
+                                          Style="{StaticResource FR_CheckBox}"
+                                          Content="Speech Bubbles" Margin="0,0,0,6"
+                                          Checked="OnSpeechBubbleChanged"
+                                          Unchecked="OnSpeechBubbleChanged"/>
+                                <TextBlock x:Name="SpeechBubbleDescription"
+                                           Text="Shows emoji/text balloons above the pet."
+                                           Style="{StaticResource FR_SmallText}"
+                                           Margin="26,0,0,12"/>
+
+                                <CheckBox x:Name="ChkShowOverFullscreen"
+                                          Style="{StaticResource FR_CheckBox}"
+                                          Content="Show Over Fullscreen" Margin="0,0,0,6"
+                                          Checked="OnShowOverFullscreenChanged"
+                                          Unchecked="OnShowOverFullscreenChanged"/>
+                                <TextBlock x:Name="ShowOverFullscreenDescription"
+                                           Text="Pet stays visible over fullscreen windows (games, OBS projection, etc.)."
+                                           Style="{StaticResource FR_SmallText}"
+                                           Margin="26,0,0,12"/>
 
                                 <!-- Desktop Icon Interaction -->
                                 <Border BorderBrush="{StaticResource FR_CardBorderBrush}" 

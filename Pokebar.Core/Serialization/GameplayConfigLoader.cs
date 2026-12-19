@@ -18,28 +18,40 @@ public static class GameplayConfigLoader
     };
 
     /// <summary>
-    /// Carrega configurações de um arquivo JSON.
+    /// Carrega configurações de um arquivo JSON, aplicando migrações automáticas
+    /// quando a versão do arquivo é inferior à versão atual do schema.
     /// Se o arquivo não existir ou houver erro, retorna configuração padrão.
     /// </summary>
     public static GameplayConfig Load(string filePath)
     {
+        GameplayConfig config;
         try
         {
             if (!File.Exists(filePath))
-            {
                 return new GameplayConfig();
-            }
 
             var json = File.ReadAllText(filePath);
-            return JsonSerializer.Deserialize<GameplayConfig>(json, JsonOptions) 
-                   ?? new GameplayConfig();
+            config = JsonSerializer.Deserialize<GameplayConfig>(json, JsonOptions)
+                     ?? new GameplayConfig();
         }
         catch (Exception ex)
         {
             Trace.TraceError("Falha ao carregar GameplayConfig em '{0}': {1}", filePath, ex);
-            // Em caso de erro, retorna configuração padrão
             return new GameplayConfig();
         }
+
+        // Aplicar migrações pendentes e salvar se necessário
+        var (migrated, changed) = GameplayConfigMigrations.Migrate(config);
+        if (changed)
+        {
+            try { Save(filePath, migrated); }
+            catch (Exception ex)
+            {
+                Trace.TraceWarning("Falha ao salvar GameplayConfig migrado em '{0}': {1}", filePath, ex);
+            }
+        }
+
+        return migrated;
     }
 
     /// <summary>

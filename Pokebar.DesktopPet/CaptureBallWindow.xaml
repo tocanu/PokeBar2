@@ -1,4 +1,4 @@
-﻿<Window x:Class="Pokebar.DesktopPet.CaptureBallWindow"
+<Window x:Class="Pokebar.DesktopPet.CaptureBallWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         WindowStyle="None"
@@ -8,20 +8,118 @@
         ShowInTaskbar="False"
         ResizeMode="NoResize"
         SizeToContent="WidthAndHeight">
-    <Grid x:Name="RootGrid" Width="20" Height="20">
-        <Grid.Clip>
-            <EllipseGeometry x:Name="BallClip" Center="10,10" RadiusX="10" RadiusY="10"/>
-        </Grid.Clip>
-        <Ellipse Fill="White" Stroke="Black" StrokeThickness="1.5"/>
-        <Rectangle x:Name="TopHalf" Fill="#D32F2F" Height="10" VerticalAlignment="Top"/>
-        <Rectangle Fill="Black" Height="2" VerticalAlignment="Center"/>
-        <Ellipse Fill="White" Stroke="#333" StrokeThickness="1.5"
-                 Width="7" Height="7"
+
+    <!--
+        PaddingGrid: gives extra room so the glow/shadow effect is not clipped
+        at the window edge. Ball is always centred inside.
+        Size set from code: ballSizePx + PADDING*2.
+    -->
+    <Grid x:Name="PaddingGrid">
+
+        <!-- BallGroup: the visual ball — scale + spin + rock applied here -->
+        <Viewbox x:Name="BallViewbox"
                  HorizontalAlignment="Center"
-                 VerticalAlignment="Center"/>
-        <Ellipse Fill="White" Stroke="Black" StrokeThickness="1.5"
-                 Width="4" Height="4"
-                 HorizontalAlignment="Center"
-                 VerticalAlignment="Center"/>
+                 VerticalAlignment="Center">
+
+            <Grid x:Name="BallCanvas" Width="40" Height="40"
+                  RenderTransformOrigin="0.5,0.5">
+
+                <Grid.RenderTransform>
+                    <TransformGroup>
+                        <!-- Squish / pulse during absorb and landing bounce -->
+                        <ScaleTransform x:Name="BallScale" ScaleX="1" ScaleY="1"/>
+                        <!-- Continuous spin during flight -->
+                        <RotateTransform x:Name="SpinRotate" Angle="0"/>
+                        <!-- Left–right rock during shake phase -->
+                        <RotateTransform x:Name="RockRotate" Angle="0"/>
+                    </TransformGroup>
+                </Grid.RenderTransform>
+
+                <!-- White glow overlay for absorb flash -->
+                <Grid.Effect>
+                    <DropShadowEffect x:Name="GlowEffect"
+                                      Color="White"
+                                      BlurRadius="0"
+                                      ShadowDepth="0"
+                                      Opacity="0"/>
+                </Grid.Effect>
+
+                <!-- Circular clip — keeps everything inside the sphere -->
+                <Grid.Clip>
+                    <EllipseGeometry Center="20,20" RadiusX="20" RadiusY="20"/>
+                </Grid.Clip>
+
+                <!-- ── Bottom white half ── -->
+                <Ellipse>
+                    <Ellipse.Fill>
+                        <LinearGradientBrush StartPoint="0.2,0.4" EndPoint="0.8,1">
+                            <GradientStop Color="#F6F6F6" Offset="0"/>
+                            <GradientStop Color="#C0C0C0" Offset="1"/>
+                        </LinearGradientBrush>
+                    </Ellipse.Fill>
+                </Ellipse>
+
+                <!-- ── Red top half ── RenderTransformOrigin at bottom edge so ScaleY→0
+                     makes the lid fold flat towards the equator (opening effect). -->
+                <Rectangle x:Name="TopHalfRect"
+                           Height="20" VerticalAlignment="Top"
+                           RenderTransformOrigin="0.5,1.0">
+                    <Rectangle.RenderTransform>
+                        <!-- LidScale.ScaleY: 1=closed  0=fully open/flat -->
+                        <ScaleTransform x:Name="LidScale" ScaleX="1" ScaleY="1"/>
+                    </Rectangle.RenderTransform>
+                    <Rectangle.Fill>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Color="#FF5555" Offset="0"/>
+                            <GradientStop Color="#CC0000" Offset="0.65"/>
+                            <GradientStop Color="#990000" Offset="1"/>
+                        </LinearGradientBrush>
+                    </Rectangle.Fill>
+                </Rectangle>
+
+                <!-- ── Specular highlight on red half ── -->
+                <Ellipse Width="14" Height="8"
+                         HorizontalAlignment="Left" VerticalAlignment="Top"
+                         Margin="6,3,0,0" Opacity="0.38">
+                    <Ellipse.Fill>
+                        <RadialGradientBrush GradientOrigin="0.3,0.3">
+                            <GradientStop Color="White" Offset="0"/>
+                            <GradientStop Color="Transparent" Offset="1"/>
+                        </RadialGradientBrush>
+                    </Ellipse.Fill>
+                </Ellipse>
+
+                <!-- ── Centre band ── -->
+                <Rectangle Height="3.5" VerticalAlignment="Center" Fill="#0D0D0D"/>
+
+                <!-- ── Button: outer ring ── -->
+                <Ellipse Width="12" Height="12"
+                         HorizontalAlignment="Center" VerticalAlignment="Center"
+                         Stroke="#2A2A2A" StrokeThickness="1.5">
+                    <Ellipse.Fill>
+                        <RadialGradientBrush GradientOrigin="0.4,0.3">
+                            <GradientStop Color="#FFFFFF" Offset="0"/>
+                            <GradientStop Color="#DCDCDC" Offset="1"/>
+                        </RadialGradientBrush>
+                    </Ellipse.Fill>
+                </Ellipse>
+
+                <!-- ── Button: inner dot (turns gold on success) ── -->
+                <Ellipse x:Name="ButtonDot"
+                         Width="7" Height="7"
+                         HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Ellipse.Fill>
+                        <RadialGradientBrush x:Name="ButtonFill" GradientOrigin="0.35,0.3">
+                            <GradientStop x:Name="ButtonColorInner" Color="#FFFFFF" Offset="0"/>
+                            <GradientStop x:Name="ButtonColorOuter" Color="#BBBBBB" Offset="1"/>
+                        </RadialGradientBrush>
+                    </Ellipse.Fill>
+                </Ellipse>
+
+                <!-- ── Outer stroke ── -->
+                <Ellipse Stroke="#111111" StrokeThickness="1.5" Fill="Transparent"/>
+
+            </Grid>
+        </Viewbox>
     </Grid>
 </Window>

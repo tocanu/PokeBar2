@@ -31,6 +31,13 @@ public sealed class UiSfxService : IDisposable
     private const double VOL_DEFAULT = 0.25;
 
     private readonly Dictionary<SfxType, byte[]> _wavCache = new();
+
+    // BUG FIX: pré-criar um SoundPlayer persistente por SfxType.
+    // Antes: Play() criava e descartava um SoundPlayer local. Como Play() é async,
+    // Dispose() era chamado antes da reprodução terminar, cortando o áudio
+    // (SoundPlayer.Dispose → PlaySound(null) cancela o som em andamento).
+    private readonly Dictionary<SfxType, SoundPlayer> _players = new();
+
     private bool _enabled = true;
     private double _volume = VOL_DEFAULT;
 
@@ -53,7 +60,16 @@ public sealed class UiSfxService : IDisposable
     public double Volume
     {
         get => _volume;
-        set => _volume = Math.Clamp(value, 0.0, 1.0);
+        set
+        {
+            var clamped = Math.Clamp(value, 0.0, 1.0);
+            // BUG FIX: regenerar cache WAV quando o volume muda.
+            // Antes: o setter apenas atualizava _volume, mas _wavCache foi gerado
+            // no construtor com o valor antigo — o novo volume nunca tinha efeito.
+            if (Math.Abs(clamped - _volume) < 0.001) return;
+            _volume = clamped;
+            PreGenerateAll();
+        }
     }
 
     public UiSfxService()
@@ -68,12 +84,10 @@ public sealed class UiSfxService : IDisposable
 
         try
         {
-            if (_wavCache.TryGetValue(type, out var wavData))
-            {
-                using var ms = new MemoryStream(wavData);
-                using var player = new SoundPlayer(ms);
-                player.Play(); // async, non-blocking
-            }
+            // BUG FIX: usar player pré-criado persistente em vez de criar/descartar por play.
+            // Player persistente garante que Play() async não seja cortado pelo Dispose().
+            if (_players.TryGetValue(type, out var player))
+                player.Play();
         }
         catch (Exception ex)
         {
@@ -91,12 +105,27 @@ public sealed class UiSfxService : IDisposable
 
     private void PreGenerateAll()
     {
+        // Descartar players anteriores antes de recriar (chamado também no Volume setter)
+        foreach (var p in _players.Values)
+            p.Dispose();
+        _players.Clear();
+
         _wavCache[SfxType.Select]   = GenerateSquareWav(FREQ_SELECT,   DUR_SELECT,   _volume);
         _wavCache[SfxType.Confirm]  = GenerateSquareWav(FREQ_CONFIRM,  DUR_CONFIRM,  _volume);
         _wavCache[SfxType.Cancel]   = GenerateDescendWav(FREQ_CANCEL,  DUR_CANCEL,   _volume);
         _wavCache[SfxType.Error]    = GenerateBuzzWav(FREQ_ERROR,      DUR_ERROR,     _volume);
         _wavCache[SfxType.Capture]  = GenerateChirpWav(FREQ_CAPTURE,   DUR_CAPTURE,  _volume);
         _wavCache[SfxType.TypeChar] = GenerateSquareWav(FREQ_TYPECHAR, DUR_TYPECHAR, _volume * 0.5);
+
+        // Criar players persistentes: MemoryStream não é descartada aqui — é propriedade
+        // do SoundPlayer, que a mantém válida enquanto o som pode ser reproduzido.
+        foreach (var (sfxType, wavData) in _wavCache)
+        {
+            var ms = new MemoryStream(wavData);
+            var player = new SoundPlayer(ms);
+            player.Load(); // pré-carrega no buffer do SoundPlayer (síncrono)
+            _players[sfxType] = player;
+        }
     }
 
     /// <summary>Generate a square wave WAV in memory (GBA-authentic sound).</summary>
@@ -217,6 +246,9 @@ public sealed class UiSfxService : IDisposable
 
     public void Dispose()
     {
+        foreach (var p in _players.Values)
+            p.Dispose();
+        _players.Clear();
         _wavCache.Clear();
     }
 }

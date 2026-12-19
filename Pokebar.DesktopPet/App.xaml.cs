@@ -1,6 +1,5 @@
 ﻿using System;
-using System.Configuration;
-using System.Data;
+using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
 using Pokebar.Core.Localization;
@@ -14,8 +13,30 @@ namespace Pokebar.DesktopPet;
 /// </summary>
 public partial class App : System.Windows.Application
 {
+    private Mutex? _instanceMutex;
+
     protected override void OnStartup(StartupEventArgs e)
     {
+        // ── Instância única ────────────────────────────────────────────────────
+        // Mutex nomeado por usuário — permite que dois usuários do mesmo PC
+        // rodem o app independentemente, mas bloqueia segunda instância no mesmo login.
+        _instanceMutex = new Mutex(initiallyOwned: true,
+            name: $"Global\\Pokebar_SingleInstance_{Environment.UserName}",
+            out bool createdNew);
+
+        if (!createdNew)
+        {
+            // Já existe uma instância rodando — avisar e sair silenciosamente
+            System.Windows.MessageBox.Show(
+                "Pokebar já está rodando.\nVerifique o ícone na bandeja do sistema.",
+                "Pokebar",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            _instanceMutex.Dispose();
+            Shutdown(0);
+            return;
+        }
+
         base.OnStartup(e);
 
         // Configurar logging antes de qualquer outra coisa
@@ -37,6 +58,11 @@ public partial class App : System.Windows.Application
     {
         Log.Information("Application exiting with code {ExitCode}", e.ApplicationExitCode);
         LoggerSetup.CloseLogger();
+
+        // Liberar mutex de instância única
+        try { _instanceMutex?.ReleaseMutex(); } catch { /* já liberado */ }
+        _instanceMutex?.Dispose();
+
         base.OnExit(e);
     }
 

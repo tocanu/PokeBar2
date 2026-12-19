@@ -12,6 +12,7 @@
         <Image x:Name="PokemonImage"
                Stretch="None"
                RenderTransformOrigin="0.5,0.5"
+               RenderOptions.BitmapScalingMode="NearestNeighbor"
                Cursor="Hand"
                MouseLeftButtonDown="OnSpriteMouseClick">
             <Image.RenderTransform>

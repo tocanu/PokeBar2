@@ -21,12 +21,15 @@ public partial class PokedexWindow : Window
     private readonly SpriteCache _spriteCache;
     private readonly GameplayConfig _config;
     private List<DexEntry> _allEntries = new();
+    private readonly UiSfxService? _sfx;
 
-    public PokedexWindow(PokedexService pokedex, SpriteCache spriteCache, GameplayConfig config)
+    public PokedexWindow(PokedexService pokedex, SpriteCache spriteCache, GameplayConfig config,
+        UiSfxService? sfx = null)
     {
         _pokedex = pokedex;
         _spriteCache = spriteCache;
         _config = config;
+        _sfx = sfx;
 
         InitializeComponent();
         BuildEntries();
@@ -91,6 +94,8 @@ public partial class PokedexWindow : Window
 
     private void ApplyFilter(string filter)
     {
+        if (DexList == null) return; // ainda inicializando (XAML ainda não terminou)
+
         IEnumerable<DexEntry> entries = filter switch
         {
             "seen"     => _allEntries.Where(e => e.Seen),
@@ -106,6 +111,7 @@ public partial class PokedexWindow : Window
     private void OnFilterChanged(object sender, RoutedEventArgs e)
     {
         if (FilterAll == null) return; // ainda inicializando
+        _sfx?.PlaySelect();
 
         var filter = FilterAll.IsChecked == true ? "all"
                    : FilterSeen.IsChecked == true ? "seen"
@@ -114,7 +120,11 @@ public partial class PokedexWindow : Window
         ApplyFilter(filter);
     }
 
-    private void OnClose(object sender, RoutedEventArgs e) => Close();
+    private void OnClose(object sender, RoutedEventArgs e)
+    {
+        _sfx?.PlayCancel();
+        Close();
+    }
 
     private void OnWindowDrag(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
