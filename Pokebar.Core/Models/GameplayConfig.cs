@@ -29,6 +29,7 @@ public record GameplayConfig
     public LevelConfig Level { get; init; } = new();
     public SfxConfig Sfx { get; init; } = new();
     public DesktopIconConfig DesktopIcons { get; init; } = new();
+    public MischiefConfig Mischief { get; init; } = new();
 }
 
 public record PlayerConfig

@@ -133,6 +133,8 @@ public class CombatManager
     {
         Log.Information("Combat started: Player (Dex {PlayerDex}, HP {PlayerHp}/{PlayerMaxHp}) vs Enemy (Dex {EnemyDex}, HP {EnemyHp}/{EnemyMaxHp})",
             player.Dex, player.CurrentHp, player.MaxHp, enemy.Dex, enemy.CurrentHp, enemy.MaxHp);
+        Log.Debug("Combat geometry: player X={PX:F0} Y={PY:F0} box={PBox} | enemy X={EX:F0} Y={EY:F0} box={EBox}",
+            player.X, player.Y, player.GetHitbox(), enemy.X, enemy.Y, enemy.GetHitbox());
 
         _active = new CombatSession(player, enemy, _roundDuration, _rounds)
         {

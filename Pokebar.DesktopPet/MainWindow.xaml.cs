@@ -18,6 +18,7 @@ using Pokebar.DesktopPet.Capture;
 using Pokebar.DesktopPet.Combat;
 using Pokebar.DesktopPet.Entities;
 using Pokebar.DesktopPet.Interop;
+using Pokebar.DesktopPet.Mischief;
 using Pokebar.DesktopPet.Services;
 using Serilog;
 
@@ -100,6 +101,20 @@ public partial class MainWindow : Window
     // P1: Desktop icon interaction
     private DesktopIconService? _desktopIconService;
     private IconOverlayWindow? _iconOverlay;
+
+    // ── Travessuras (roubar o mouse, carregar cópia de botão da barra) ──
+    private MouseStealController? _mouseSteal;
+    private TaskbarCarryController? _taskbarCarry;
+    private readonly TaskbarButtonLocator _taskbarButtons = new();
+    private BitmapSource? _carryBitmap;
+    private double _carryRollTimer;
+    private double _carryCooldown;
+    private bool _carryScanPending;
+    private bool _carryWanted;
+    private MouseStealState _lastMouseStealState;
+    private bool _lastCursorInZone;
+    private const double CARRY_ROLL_INTERVAL = 10.0;
+    private const double CARRY_COOLDOWN = 60.0;
 
     // Auto-update
     private UpdateService.UpdateAvailableInfo? _pendingUpdate;
@@ -484,6 +499,9 @@ public partial class MainWindow : Window
         };
         _typewriterService.CharRevealed += () => _sfxService?.PlayTypeChar();
 
+        // Travessuras (desligadas por padrão)
+        ResetMischief();
+
         // P1: Desktop icon interaction
         _desktopIconService = new DesktopIconService(_config.DesktopIcons);
         _desktopIconService.SetSfxService(_sfxService);
@@ -774,6 +792,8 @@ public partial class MainWindow : Window
             WireDesktopIconEvents(_desktopIconService);
             _desktopIconService.Initialize();
         }
+
+        ResetMischief(); // travessuras com o config novo
     }
 
     private void OnScreenshotRequested()
@@ -988,6 +1008,8 @@ public partial class MainWindow : Window
 
         _captureManager.Shutdown();
 
+        CancelMischief(); // cursor livre e cópia escondida
+
         // P1: Cancel icon play and restore layout on close
         _desktopIconService?.CancelPlay();
         _desktopIconService?.Dispose(); // devolve ícone carregado (se houver) e solta eventos
@@ -1081,7 +1103,10 @@ public partial class MainWindow : Window
 
         // FASE 5: Pausar game loop quando solicitado (pausado: nem SetWindowPos)
         if (_isPaused)
+        {
+            CancelMischief(); // pausado: cursor livre e cópia escondida
             return;
+        }
 
         // Garante que a janela fique sempre no topo (corrige problema ao clicar na taskbar).
         // No máximo 1x/s e nunca com o pet invisível: SetWindowPos é chamada entre processos.
@@ -1103,6 +1128,10 @@ public partial class MainWindow : Window
         // Luta ativa precisa terminar mesmo com spawns bloqueados; só novas lutas são barradas
         _combatManager.Update(deltaTime, _pokemon, _entityManager.Enemies, allowNewFights: !_blockSpawns && !_isDragging && !_gravityActive);
         UpdateCapture(deltaTime);
+        UpdateMouseSteal(deltaTime);
+        // Combate/captura/tela cheia no meio da travessura: devolve a cópia no mesmo frame
+        if (_taskbarCarry != null && _taskbarCarry.Phase != TaskbarCarryPhase.Idle && IsMischiefBlocked())
+            CancelMischief();
         CleanupDeadEnemies();
         UpdateAutoHideVisibility();
         UpdateWindowPosition();
@@ -2064,6 +2093,208 @@ public partial class MainWindow : Window
 
     // ── FASE 7: Mood, Behavior & Smart Movement ─────────────────────────
 
+    // ── Travessuras ─────────────────────────────────────────────────────
+
+    /// <summary>Recria os controllers das travessuras a partir do config atual (cancela o que estiver em andamento).</summary>
+    private void ResetMischief()
+    {
+        CancelMischief();
+        _mouseSteal = new MouseStealController(_config.Mischief, _random.NextDouble);
+        _taskbarCarry = new TaskbarCarryController(_config.Mischief);
+    }
+
+    /// <summary>Solta o cursor e devolve/esconde a cópia carregada.</summary>
+    private void CancelMischief()
+    {
+        _mouseSteal?.Cancel();
+        if (_taskbarCarry != null && _taskbarCarry.Phase != TaskbarCarryPhase.Idle)
+        {
+            _taskbarCarry.Update(0, blocked: true);
+            _iconOverlay?.HideOverlay();
+        }
+        _carryBitmap = null;
+    }
+
+    /// <summary>Tela cheia, pausa, bloqueio de spawns, arrasto, queda, combate ou captura.</summary>
+    private bool IsMischiefBlocked()
+    {
+        bool fullscreen = _currentTaskbar != null && _fullscreenMonitors.Contains(_currentTaskbar.MonitorHandle);
+        return _isPaused || _blockSpawns || fullscreen || _isDragging || _gravityActive
+               || _combatManager.IsActive || _captureManager.IsActive;
+    }
+
+    private (double X, double Y) GetPetScreenCenter()
+    {
+        var box = _pokemon.GetHitbox();
+        return box.IsEmpty ? (_pokemon.X, _pokemon.Y - 30) : (box.Left + box.Width / 2, box.Top + box.Height / 2);
+    }
+
+    private void UpdateMouseSteal(double deltaTime)
+    {
+        if (_mouseSteal == null || _currentTaskbar == null) return;
+        if (!_config.Mischief.MouseStealEnabled && _mouseSteal.State == MouseStealState.Idle) return;
+        if (!CursorInterop.TryGetCursorPos(out var cx, out var cy)) return;
+
+        var (petX, petY) = GetPetScreenCenter();
+        var bar = _currentTaskbar.BoundsPx;
+        var target = _mouseSteal.Update(deltaTime, new MouseStealInput
+        {
+            CursorX = cx,
+            CursorY = cy,
+            PetX = petX,
+            PetY = petY,
+            CursorOnPetTaskbar = cx >= bar.Left && cx <= bar.Right && cy >= bar.Top && cy <= bar.Bottom,
+            UserClicked = CursorInterop.IsLeftButtonDown(),
+            Blocked = IsMischiefBlocked()
+        });
+
+        if (target is { } t)
+            CursorInterop.SetCursorPos((int)Math.Round(t.X), (int)Math.Round(t.Y));
+
+        var onBar = cx >= bar.Left && cx <= bar.Right && cy >= bar.Top && cy <= bar.Bottom;
+        var inZone = onBar && Math.Sqrt((cx - petX) * (cx - petX) + (cy - petY) * (cy - petY)) <= _config.Mischief.MouseStealTriggerRadiusPx;
+        if (inZone != _lastCursorInZone)
+        {
+            Log.Debug("Mouse steal: cursor {Dir} zona (blocked={Blocked}, estado={State})",
+                inZone ? "entrou na" : "saiu da", IsMischiefBlocked(), _mouseSteal.State);
+            _lastCursorInZone = inZone;
+        }
+
+        if (_mouseSteal.State != _lastMouseStealState)
+        {
+            Log.Debug("Mouse steal: {From} -> {To} (cursor {CX},{CY} pet {PX:F0},{PY:F0} bar {Bar})",
+                _lastMouseStealState, _mouseSteal.State, cx, cy, petX, petY, bar);
+            _lastMouseStealState = _mouseSteal.State;
+        }
+    }
+
+    /// <summary>Roda a travessura de carregar botão da barra. True enquanto ela controla o movimento do pet.</summary>
+    private bool UpdateTaskbarCarry(double deltaTime)
+    {
+        if (_taskbarCarry == null || _currentTaskbar == null) return false;
+        var blocked = IsMischiefBlocked();
+
+        if (_taskbarCarry.Phase == TaskbarCarryPhase.Idle)
+        {
+            _carryCooldown = Math.Max(0, _carryCooldown - deltaTime);
+            if (!_config.Mischief.TaskbarCarryEnabled || blocked || _carryScanPending || _carryCooldown > 0)
+                return false;
+
+            // Sorteio corre sempre; se ganhar, a travessura espera o pet ficar ocioso
+            if (!_carryWanted)
+            {
+                _carryRollTimer += deltaTime;
+                if (_carryRollTimer < CARRY_ROLL_INTERVAL) return false;
+                _carryRollTimer = 0;
+
+                double chance = _config.Mischief.TaskbarCarryFrequency.ToLowerInvariant() switch
+                {
+                    "rarely" => 0.08,
+                    "sometimes" => 0.25,
+                    "always" => 0.60,
+                    _ => 0.0
+                };
+                if (_random.NextDouble() >= chance) return false;
+                _carryWanted = true;
+                Log.Debug("Taskbar carry: sorteio ganho, esperando o pet ficar ocioso");
+            }
+
+            if (_chaseTarget != null || (_idleBehaviorService?.IsInBehavior ?? false)
+                || (_desktopIconService != null && _desktopIconService.State != DesktopIconService.IconPlayState.Idle))
+                return false;
+
+            _carryWanted = false;
+            StartTaskbarCarryAsync(_currentTaskbar);
+            return false;
+        }
+
+        var frame = _taskbarCarry.Update(deltaTime, blocked);
+        if (frame.Finished)
+        {
+            _iconOverlay?.HideOverlay();
+            _carryBitmap = null;
+            _carryCooldown = CARRY_COOLDOWN;
+            _pokemon.VelocityX = 0;
+            if (_pokemon.State == EntityState.Walking)
+                _pokemon.StartIdle();
+            Log.Debug("Taskbar carry: finished");
+            return false;
+        }
+
+        // Anda em direção ao alvo do controller
+        if (frame.PetTargetX is { } tx)
+        {
+            var dx = tx - _pokemon.X;
+            if (Math.Abs(dx) > 2)
+            {
+                _pokemon.VelocityX = _config.Mischief.TaskbarCarryWalkSpeed * Math.Sign(dx);
+                _pokemon.FacingRight = dx > 0;
+                if (_pokemon.State != EntityState.Walking)
+                    _pokemon.StartWalking();
+            }
+            else
+            {
+                _pokemon.VelocityX = 0;
+            }
+        }
+
+        // Cópia do botão acima da cabeça do pet
+        if (frame.ShowOverlay)
+        {
+            var (petX, _) = GetPetScreenCenter();
+            var overlayY = (int)(_pokemon.Y - 50);
+            if (_iconOverlay == null || !_iconOverlay.IsVisible)
+            {
+                _iconOverlay ??= new IconOverlayWindow();
+                _iconOverlay.ShowAt((int)petX, overlayY, _carryBitmap);
+            }
+            else
+            {
+                _iconOverlay.MoveTo((int)petX, overlayY);
+            }
+        }
+        return true;
+    }
+
+    /// <summary>Busca os botões da barra fora da UI thread, escolhe um longe do pet, captura e inicia.</summary>
+    private async void StartTaskbarCarryAsync(TaskbarService.TaskbarInfo taskbar)
+    {
+        _carryScanPending = true;
+        try
+        {
+            var buttons = await _taskbarButtons.GetButtonsAsync(taskbar.Hwnd);
+            Log.Debug("Taskbar carry: {Count} botões encontrados na barra", buttons.Count);
+            if (_taskbarCarry == null || _taskbarCarry.Phase != TaskbarCarryPhase.Idle
+                || taskbar != _currentTaskbar || IsMischiefBlocked())
+                return;
+
+            // Botão que não esteja embaixo do pet (a captura é um print da tela)
+            var pet = _pokemon.GetHitbox();
+            var eligible = buttons.Where(b => pet.IsEmpty
+                || b.Left + b.Width < pet.Left || b.Left > pet.Right).ToList();
+            if (eligible.Count == 0) return;
+
+            var target = eligible[_random.Next(eligible.Count)];
+            var bitmap = TaskbarButtonLocator.Capture(target);
+            if (bitmap == null) return;
+
+            var direction = _random.Next(2) == 0 ? 1 : -1;
+            if (_taskbarCarry.TryStart(_pokemon.X, target, direction))
+            {
+                _carryBitmap = bitmap;
+                Log.Debug("Taskbar carry: picked '{Name}'", target.Name);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Taskbar carry: falha ao iniciar");
+        }
+        finally
+        {
+            _carryScanPending = false;
+        }
+    }
+
     private void UpdateMoodAndBehavior(double deltaTime)
     {
         // Não interferir se em combate ou captura
@@ -2151,6 +2382,10 @@ public partial class MainWindow : Window
                 }
             }
         }
+
+        // ── Travessura: carregar cópia de botão da barra ──
+        if (UpdateTaskbarCarry(deltaTime))
+            return;
 
         // ── Desktop icon play: pet interacts with desktop icons ──
         if (_desktopIconService != null && _desktopIconService.IsEnabled)

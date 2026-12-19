@@ -87,7 +87,7 @@ public class PokemonPet : BaseEntity
         _hasFightClip = _fightFallbackClip != null;
         
         if (loader.TryGetOffset(UniqueId, out var offset))
-            SetHitbox(offset.HitboxX, offset.HitboxY, offset.HitboxWidth, offset.HitboxHeight);
+            SetHitbox(offset.HitboxX, offset.HitboxY, offset.HitboxWidth, offset.HitboxHeight, offset.FrameWidth ?? 0);
 
         if (_walkFallbackClip == null && !_useDirectionalWalk)
             _walkFallbackClip = _idleClip;
@@ -126,7 +126,7 @@ public class PokemonPet : BaseEntity
         _shockClip = set.Shock;
 
         if (set.Offset != null)
-            SetHitbox(set.Offset.HitboxX, set.Offset.HitboxY, set.Offset.HitboxWidth, set.Offset.HitboxHeight);
+            SetHitbox(set.Offset.HitboxX, set.Offset.HitboxY, set.Offset.HitboxWidth, set.Offset.HitboxHeight, set.Offset.FrameWidth ?? 0);
 
         var startClip = _idleClip ?? _walkFallbackClip ?? _walkRightClip ?? _walkLeftClip;
         if (startClip != null)

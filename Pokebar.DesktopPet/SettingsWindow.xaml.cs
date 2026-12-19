@@ -96,6 +96,10 @@ public partial class SettingsWindow : Window
         SilenceDescription.Text = Localizer.Get("settings.silence_desc");
         ChkBlockSpawns.Content = Localizer.Get("settings.blockspawns");
         BlockSpawnsDescription.Text = Localizer.Get("settings.blockspawns_desc");
+        MischiefTitle.Text = Localizer.Get("settings.mischief.title");
+        ChkMouseSteal.Content = Localizer.Get("settings.mischief.mouse_steal");
+        ChkTaskbarCarry.Content = Localizer.Get("settings.mischief.taskbar_carry");
+        MischiefFreqLabel.Text = Localizer.Get("settings.mischief.frequency");
         ChkMinimal.Content = Localizer.Get("settings.minimal");
         MinimalDescription.Text = Localizer.Get("settings.minimal_desc");
         ChkToast.Content = Localizer.Get("settings.toast");
@@ -184,6 +188,20 @@ public partial class SettingsWindow : Window
                 tag.Equals(_editedIconFreq, StringComparison.OrdinalIgnoreCase))
             {
                 IconFreqCombo.SelectedIndex = i;
+                break;
+            }
+        }
+
+        // Travessuras
+        ChkMouseSteal.IsChecked = _config.Mischief.MouseStealEnabled;
+        ChkTaskbarCarry.IsChecked = _config.Mischief.TaskbarCarryEnabled;
+        MischiefFreqCombo.SelectedIndex = 0;
+        for (int i = 0; i < MischiefFreqCombo.Items.Count; i++)
+        {
+            if (MischiefFreqCombo.Items[i] is ComboBoxItem item && item.Tag is string tag &&
+                tag.Equals(_config.Mischief.TaskbarCarryFrequency, StringComparison.OrdinalIgnoreCase))
+            {
+                MischiefFreqCombo.SelectedIndex = i;
                 break;
             }
         }
@@ -611,6 +629,13 @@ public partial class SettingsWindow : Window
             {
                 Mode = _editedIconMode,
                 Frequency = _editedIconFreq
+            },
+            Mischief = _config.Mischief with
+            {
+                MouseStealEnabled = ChkMouseSteal.IsChecked == true,
+                TaskbarCarryEnabled = ChkTaskbarCarry.IsChecked == true,
+                TaskbarCarryFrequency = (MischiefFreqCombo.SelectedItem as ComboBoxItem)?.Tag as string
+                                        ?? _config.Mischief.TaskbarCarryFrequency
             }
         };
 

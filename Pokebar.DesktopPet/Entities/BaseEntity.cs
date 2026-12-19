@@ -76,9 +76,33 @@ public abstract class BaseEntity
         if (HitboxWidth <= 0 || HitboxHeight <= 0)
             return bounds;
 
-        var left = bounds.Left + HitboxX;
+        var (hx, hw) = FitHitboxToFrame(HitboxX, HitboxWidth, _hitboxSourceFrameWidth, _frameWidth);
+        var left = bounds.Left + hx;
         var top = bounds.Top + HitboxY;
-        return new Rect(left, top, HitboxWidth, HitboxHeight);
+        return new Rect(left, top, hw, HitboxHeight);
+    }
+
+    /// <summary>
+    /// Muitos offsets foram medidos na linha inteira da folha (vários quadros lado a lado),
+    /// o que deixa o hitbox 3–6x mais largo que o quadro real e faz a luta começar de longe.
+    /// Quando a largura de origem é maior que o quadro real, reescala para o quadro; se o
+    /// resultado cobre o quadro inteiro (inclui borda transparente), usa 70% centralizado.
+    /// </summary>
+    internal static (double X, double Width) FitHitboxToFrame(
+        double hitboxX, double hitboxWidth, double sourceFrameWidth, double frameWidth)
+    {
+        if (frameWidth <= 0 || sourceFrameWidth <= frameWidth * 1.2)
+            return (hitboxX, hitboxWidth);
+
+        var ratio = frameWidth / sourceFrameWidth;
+        var x = hitboxX * ratio;
+        var w = hitboxWidth * ratio;
+        if (w >= frameWidth * 0.9)
+        {
+            w = frameWidth * 0.7;
+            x = (frameWidth - w) / 2;
+        }
+        return (x, w);
     }
 
     public double GetTopY()
@@ -93,8 +117,12 @@ public abstract class BaseEntity
         return GetTopY() + (_frameHeight / 2);
     }
 
-    protected void SetHitbox(double x, double y, double width, double height)
+    private double _hitboxSourceFrameWidth;
+
+    /// <param name="sourceFrameWidth">Largura do quadro em que o hitbox foi medido (offset.FrameWidth); 0 = igual ao quadro real.</param>
+    protected void SetHitbox(double x, double y, double width, double height, double sourceFrameWidth = 0)
     {
+        _hitboxSourceFrameWidth = sourceFrameWidth;
         HitboxX = x;
         HitboxY = y;
         HitboxWidth = width;
