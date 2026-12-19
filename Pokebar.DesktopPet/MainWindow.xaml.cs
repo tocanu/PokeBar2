@@ -3158,6 +3158,7 @@ public partial class MainWindow : Window
         var baseDir = AppContext.BaseDirectory;
         var candidates = new[]
         {
+            Path.Combine(baseDir, "Assets", filename),
             Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "..", "Assets", filename)),
             Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "Assets", filename)),
             Path.GetFullPath(Path.Combine("Assets", filename))
